@@ -50,6 +50,7 @@ import {
   QrCode,
   ShoppingBag,
   Store,
+  Trash2,
   Users,
   UtensilsCrossed,
   X,
@@ -751,10 +752,15 @@ function OrderUpdate({ order }) {
   return (
     <article className={`update-card update-${tone}`}>
       <div className="update-top"><span>ORDER · {order.id.slice(-5).toUpperCase()}</span><span>{dateLabel(order.createdAt)}</span></div>
-      <div className="update-main"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
+      <div className="update-main"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}${order.status === "ready" ? item.delivered ? " · delivered" : " · waiting for delivery" : ""}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
       {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> Kitchen note: {order.remark}</p>}
     </article>
   );
+}
+
+function isOrderDelivered(order) {
+  return Array.isArray(order.items) && order.items.length > 0
+    && order.items.every((item) => item.delivered === true);
 }
 
 function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, onSubmit, sending, error, tableId }) {
@@ -768,6 +774,12 @@ function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, on
             <form onSubmit={onSubmit} className="checkout-form">
               <label>Your name <span className="optional">(optional)</span><input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="What should we call you?" /></label>
               <div className="cart-total"><span>Total</span><strong>{money(total)}</strong></div>
+              <section className="bank-payment-panel" aria-label="Fonepay payment QR">
+                <div className="bank-payment-heading"><span className="eyebrow">PAYMENT OPTION</span><strong>Scan to pay with Fonepay</strong></div>
+                <img src="/menu-images/Latte.png" alt="The Latte Art Fonepay bank payment QR code" width="1845" height="2953" loading="lazy" />
+                <p>Use your bank or wallet app. Payment is not verified automatically; please confirm it with staff.</p>
+                <a className="button button-outline" href="/menu-images/Latte.png" download="The-Latte-Art-Fonepay-QR.png"><Download size={16} /> Download payment QR</a>
+              </section>
               <p className="checkout-note">Your waiter will confirm the order before it reaches the kitchen. Up to 18 different items, 20 of each.</p>
               {error && <ErrorBanner message={error} />}
               <button className="button button-dark full-button" disabled={sending || !cartItems.length}>{sending ? "Sending your order..." : "Place order"} <ArrowRight size={16} /></button>
@@ -1019,6 +1031,11 @@ function StaffWorkspace({
 
 function ManagerDashboard({ orders, visits, items, profiles, errors }) {
   const [period, setPeriod] = useState("7 days");
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [clearPhrase, setClearPhrase] = useState("");
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const [clearMessage, setClearMessage] = useState("");
   const days = period === "7 days" ? 7 : 30;
   const start = Date.now() - days * 86400000;
   const periodOrders = orders.filter((order) => timestamp(order.createdAt) >= start);
@@ -1061,9 +1078,53 @@ function ManagerDashboard({ orders, visits, items, profiles, errors }) {
     link.click();
     URL.revokeObjectURL(link.href);
   };
+  const clearHistory = async (event) => {
+    event.preventDefault();
+    if (clearPhrase !== "CLEAR HISTORY" || clearBusy) return;
+    setClearBusy(true);
+    setClearError("");
+    setClearMessage("");
+    let removedItems = 0;
+    let removedOrders = 0;
+    let removedVisits = 0;
+    const deleteReferences = async (references, onDeleted) => {
+      for (let offset = 0; offset < references.length; offset += 400) {
+        const chunk = references.slice(offset, offset + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((reference) => batch.delete(reference));
+        await batch.commit();
+        onDeleted(chunk.length);
+      }
+    };
+    try {
+      const [orderSnapshot, visitSnapshot] = await Promise.all([
+        getDocs(collection(db, "orders")),
+        getDocs(collection(db, "visits")),
+      ]);
+      const orderDocs = orderSnapshot.docs;
+      for (let offset = 0; offset < orderDocs.length; offset += 50) {
+        const orderChunk = orderDocs.slice(offset, offset + 50);
+        const itemSnapshots = await Promise.all(orderChunk.map((order) => (
+          getDocs(collection(db, "orders", order.id, "items"))
+        )));
+        const itemReferences = itemSnapshots.flatMap((snapshot) => snapshot.docs.map((item) => item.ref));
+        await deleteReferences(itemReferences, (count) => { removedItems += count; });
+        await deleteReferences(orderChunk.map((order) => order.ref), (count) => { removedOrders += count; });
+      }
+      await deleteReferences(visitSnapshot.docs.map((visit) => visit.ref), (count) => { removedVisits += count; });
+      setClearMessage(`Cleared ${removedOrders} orders, ${removedItems} order items, and ${removedVisits} customer visits.`);
+      setClearDialogOpen(false);
+      setClearPhrase("");
+    } catch (reason) {
+      setClearError(`Could not finish clearing history. ${removedOrders} orders, ${removedItems} order items, and ${removedVisits} visits were deleted before the error: ${reason.message}`);
+    } finally {
+      setClearBusy(false);
+    }
+  };
   return (
     <div className="dashboard-page">
-      <div className="workspace-heading"><div><p className="eyebrow">{new Date().toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()} · AT A GLANCE</p><h1>A good day to grow.</h1><p className="muted">Here’s how things are brewing at The Latte Art.</p></div><div className="dashboard-controls"><label className="select-wrap"><select value={period} onChange={(event) => setPeriod(event.target.value)}><option>7 days</option><option>30 days</option></select><ChevronDown size={14} /></label><button className="button button-outline" onClick={exportCsv}><Download size={15} /> Export CSV</button></div></div>
+      <div className="workspace-heading"><div><p className="eyebrow">{new Date().toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()} · AT A GLANCE</p><h1>A good day to grow.</h1><p className="muted">Here’s how things are brewing at The Latte Art.</p></div><div className="dashboard-controls"><label className="select-wrap"><select value={period} onChange={(event) => setPeriod(event.target.value)}><option>7 days</option><option>30 days</option></select><ChevronDown size={14} /></label><button className="button button-outline" onClick={exportCsv}><Download size={15} /> Export CSV</button><button className="button button-danger" onClick={() => { setClearDialogOpen(true); setClearError(""); setClearMessage(""); }}><Trash2 size={15} /> Clear history</button></div></div>
+      {clearMessage && <div className="notice-banner"><Check size={16} />{clearMessage}<button type="button" onClick={() => setClearMessage("")} aria-label="Dismiss"><X size={14} /></button></div>}
       {errors.filter(Boolean).map((error) => <ErrorBanner key={error} message={error} />)}
       <div className="metric-grid">
         <MetricCard label="Total sales" value={money(sales)} change={`${period} · all non-cancelled`} icon={<Coffee size={17} />} trend="+12.8%" />
@@ -1076,6 +1137,7 @@ function ManagerDashboard({ orders, visits, items, profiles, errors }) {
         <section className="panel insight-panel"><div className="panel-heading"><div><p className="eyebrow">YOUR CAFE, IN NUMBERS</p><h2>The little details</h2></div><span className="insight-spark">✳</span></div><div className="insight-stat"><div><span>Menu items available</span><strong>{items.filter((item) => item.available !== false).length}<small> / {items.length} items</small></strong></div><Coffee size={18} /></div><div className="insight-stat"><div><span>Active team members</span><strong>{profiles.filter((person) => person.active).length}</strong></div><Users size={18} /></div><div className="insight-stat"><div><span>Visits this period</span><strong>{periodVisits.length}</strong></div><QrCode size={18} /></div><div className="table-performance"><div className="table-performance-heading"><strong>Table activity</strong><span>visits · spend</span></div>{topTables.length ? topTables.map((table) => <div className="table-performance-row" key={table.tableId}><strong>{table.tableId}</strong><span>{table.visits} visits</span><b>{money(table.spend)}</b></div>) : <p>No table activity in this period yet.</p>}</div><p className="insight-footnote">An order counts toward sales until it’s cancelled.</p></section>
       </div>
       <section className="panel recent-panel"><div className="panel-heading"><div><p className="eyebrow">FRESH FROM THE FLOOR</p><h2>Recent orders</h2></div><span className="muted small-text">{orders.length} orders total</span></div><OrderTable orders={recent} compact /></section>
+      {clearDialogOpen && <div className="modal-scrim"><form className="modal-card clear-history-dialog" onSubmit={clearHistory} role="dialog" aria-modal="true" aria-labelledby="clear-history-title"><button type="button" className="modal-close icon-button" disabled={clearBusy} onClick={() => { setClearDialogOpen(false); setClearPhrase(""); }} aria-label="Close"><X size={18} /></button><p className="eyebrow">MANAGER ACTION</p><h2 id="clear-history-title">Clear all history?</h2><p className="muted">This permanently deletes every order, its item records, and customer visit history—including active orders. The menu, staff accounts, and tables will stay. This cannot be undone.</p><label>Type <strong>CLEAR HISTORY</strong> to confirm<input autoComplete="off" autoFocus disabled={clearBusy} value={clearPhrase} onChange={(event) => setClearPhrase(event.target.value)} /></label>{clearError && <ErrorBanner message={clearError} />}<div className="modal-actions"><button type="button" className="button button-outline" disabled={clearBusy} onClick={() => { setClearDialogOpen(false); setClearPhrase(""); }}>Keep history</button><button className="button button-danger" disabled={clearPhrase !== "CLEAR HISTORY" || clearBusy}>{clearBusy ? "Clearing history..." : "Delete all history"} <Trash2 size={15} /></button></div></form></div>}
     </div>
   );
 }
@@ -1087,6 +1149,7 @@ function MetricCard({ label, value, change, icon, trend }) {
 function OrderBoard({ role, orders, error }) {
   const [filter, setFilter] = useState("Active");
   const [busyId, setBusyId] = useState("");
+  const [busyItemId, setBusyItemId] = useState("");
   const [cancelOrder, setCancelOrder] = useState(null);
   const [remark, setRemark] = useState("");
   const [actionError, setActionError] = useState("");
@@ -1101,9 +1164,16 @@ function OrderBoard({ role, orders, error }) {
   const statusList = kitchen
     ? ["sent_to_kitchen", "accepted", "ready", "cancelled"]
     : ["pending_waiter", "sent_to_kitchen", "accepted", "ready", "cancelled"];
-  const filtered = orders.filter((order) => statusList.includes(order.status) && (
-    filter === "All" || (filter === "Active" ? !["ready", "cancelled"].includes(order.status) : order.status === filter)
-  )).sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
+  const filters = kitchen ? ["Active", "ready", "cancelled", "All"] : ["Active", "To deliver", "Delivered", "All"];
+  const matchesFilter = (order) => {
+    if (filter === "All") return true;
+    if (filter === "Active") return order.status !== "cancelled" && !(order.status === "ready" && isOrderDelivered(order));
+    if (filter === "To deliver") return order.status === "ready" && order.items.some((item) => item.delivered !== true);
+    if (filter === "Delivered") return order.status === "ready" && isOrderDelivered(order);
+    return order.status === filter;
+  };
+  const filtered = orders.filter((order) => statusList.includes(order.status) && matchesFilter(order))
+    .sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
   const setStatus = async (order, status, extra = {}) => {
     setBusyId(order.id);
     setActionError("");
@@ -1117,15 +1187,30 @@ function OrderBoard({ role, orders, error }) {
       setBusyId("");
     }
   };
+  const markItemDelivered = async (order, item) => {
+    const key = `${order.id}:${item.id}`;
+    setBusyItemId(key);
+    setActionError("");
+    try {
+      await updateDoc(doc(db, "orders", order.id, "items", item.id), {
+        delivered: true,
+        deliveredAt: serverTimestamp(),
+      });
+    } catch (reason) {
+      setActionError(`Couldn't mark ${item.name} delivered: ${reason.message}`);
+    } finally {
+      setBusyItemId("");
+    }
+  };
   return (
     <div className="board-page">
       <div className="workspace-heading"><div><p className="eyebrow">{kitchen ? "THE HEART OF THE CAFE" : "THE FLOOR, AT A GLANCE"}</p><h1>{kitchen ? "Kitchen queue." : "Orders &amp; tables."}</h1><p className="muted">{kitchen ? "Every good thing starts here." : "Make every table feel at home."}</p></div><span className="live-tag"><i /> LIVE ORDERS</span></div>
       {error && <ErrorBanner message={error} />}{actionError && <ErrorBanner message={actionError} />}
-      <div className="board-filters">{["Active", ...(kitchen ? ["ready", "cancelled"] : []), "All"].map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "Active" ? "Active" : item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{filtered.length} {filtered.length === 1 ? "order" : "orders"}</span></div>
+      <div className="board-filters">{filters.map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{filtered.length} {filtered.length === 1 ? "order" : "orders"}</span></div>
       {filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
         <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
         <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
-        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong></div>)}</div>
+        <div className="order-card-items">{(order.items || []).map((item, index) => <div className={`order-card-item ${item.delivered ? "item-delivered" : ""}`} key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong>{!kitchen && order.status === "ready" && <><span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>{!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === `${order.id}:${item.id}`} onClick={() => markItemDelivered(order, item)}>{busyItemId === `${order.id}:${item.id}` ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}</>}</div>)}</div>
         {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
         <div className="order-actions">
           {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
@@ -1135,7 +1220,7 @@ function OrderBoard({ role, orders, error }) {
           {kitchen && order.status === "accepted" && timestamp(order.acceptedAt || order.updatedAt) + 120000 > clock && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Cancel · {Math.ceil((timestamp(order.acceptedAt || order.updatedAt) + 120000 - clock) / 1000)}s left <X size={14} /></button>}
           {busyId === order.id && <span className="saving-indicator">Saving...</span>}
         </div>
-      </article>)}</div> : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}
+      </article>)}</div> : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{filter === "To deliver" ? "No ready items are waiting to be delivered." : filter === "Delivered" ? "No orders have been fully delivered yet." : kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}
       {cancelOrder && <div className="modal-scrim"><form className="modal-card" onSubmit={(event) => { event.preventDefault(); if (!remark.trim()) return; setStatus(cancelOrder, "cancelled", { remark: remark.trim() }); }}><button type="button" className="modal-close icon-button" onClick={() => setCancelOrder(null)} aria-label="Close"><X size={18} /></button><p className="eyebrow">ORDER · {cancelOrder.id.slice(-5).toUpperCase()}</p><h2>Let them know what happened.</h2><p className="muted">This note will be shared with the customer, waiter, and manager right away.</p><label>Kitchen remark<textarea autoFocus required maxLength={250} value={remark} onChange={(event) => setRemark(event.target.value)} placeholder="e.g. Sorry, we're out of oat milk today." /></label><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setCancelOrder(null)}>Keep order</button><button className="button button-danger" disabled={!remark.trim() || Boolean(busyId)}>Cancel order <X size={14} /></button></div></form></div>}
     </div>
   );

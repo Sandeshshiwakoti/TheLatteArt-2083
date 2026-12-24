@@ -91,7 +91,7 @@ service cloud.firestore {
         && existsAfter(
           /databases/$(database)/documents/orders/$(orderId)/items/$(request.resource.data.firstItemId)
         );
-      allow delete: if false;
+      allow delete: if manager();
       allow update: if manager()
         || (hasRole('waiter')
           && resource.data.status == 'pending_waiter'
@@ -129,7 +129,14 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status == 'pending_waiter'
           && validOrderLine();
-        allow update, delete: if false;
+        allow update: if hasRole('waiter')
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'ready'
+          && resource.data.get('delivered', false) == false
+          && request.resource.data.delivered == true
+          && request.resource.data.deliveredAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['delivered', 'deliveredAt']);
+        allow delete: if manager();
       }
     }
 
@@ -143,7 +150,8 @@ service cloud.firestore {
         && request.resource.data.tableId.matches('^Table([1-9]|10)$')
         && activeTable(request.resource.data.tableId)
         && request.resource.data.createdAt == request.time;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if manager();
     }
   }
 }

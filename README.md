@@ -16,7 +16,9 @@ A responsive React + Firebase cafe ordering and operations app for The Latte Art
 
 The app stays on Firebase's Spark (no-cost) plan: it does not process payments or use Cloud Functions. Orders and QR visits are written directly to Firestore in atomic batches, with security rules checking the active table and each menu item's current name, availability, and price. An order can contain up to 18 different items, with a maximum quantity of 20 per item. Deploying the site requires a public Hosting URL; set that URL on the manager Tables screen before printing QR codes.
 
-Menu cards use representative food and drink photos from Unsplash, stored locally as WebP files and compressed below 250 KB each. Photos are selected by menu category, so items in the same category share an image; replace them with cafe photos when available. The photos are used under the [Unsplash License](https://unsplash.com/license).
+Menu cards use item-specific photos from the `public/menu-images/Menu images` collection where filenames match the cafe menu. They are cropped to focus on the dish and optimized as local WebP files below 250 KB each. Items without a matching source photo use the existing category photos. Watermarked stock images in the source folder are left untouched and unused.
+
+The customer menu uses the cafe's cropped official logo, hides staff sign-in on table QR pages, and provides a category dropdown with larger text and touch-friendly controls on mobile and desktop.
 
 ## Roles
 

@@ -54,7 +54,7 @@ import {
 } from "lucide-react";
 import { auth, db, firebaseConfig, firebaseReady } from "./firebase";
 import { cafeMenuItems, menuCategories } from "./menuCatalog";
-import { menuImageForCategory } from "./menuImages";
+import { menuImageForItem } from "./menuImages";
 
 const currency = new Intl.NumberFormat("en-NP", {
   maximumFractionDigits: 0,
@@ -202,8 +202,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <button className="brand-lockup" onClick={() => { setLoginOpen(false); setStaffPage("Overview"); }} aria-label="Go to cafe menu">
-          <span className="brand-mark"><Coffee size={21} strokeWidth={1.7} /></span>
-          <span className="brand-words"><strong>The Latte Art</strong><small>BOOKS &amp; BAKES</small></span>
+          <img className="brand-logo" src="/menu-images/latte-logo.webp" alt="" />
         </button>
         <div className="topbar-right">
           <span className="open-indicator"><i /> Serving Damak <span>·</span> Coffee &amp; good stories</span>
@@ -212,7 +211,7 @@ export default function App() {
               <span className="signed-in"><span className="avatar">{(profile.name || "S").slice(0, 1).toUpperCase()}</span>{profile.name || profile.role}</span>
               <button className="icon-button" onClick={leaveStaff} aria-label="Sign out"><LogOut size={17} /></button>
             </div>
-          ) : (
+          ) : validTableId ? null : (
             <button className="staff-link" onClick={() => setLoginOpen(true)}><LayoutDashboard size={16} /> Staff sign in <ArrowRight size={14} /></button>
           )}
         </div>
@@ -484,8 +483,17 @@ function CustomerMenu({ user }) {
         {orderError && <ErrorBanner message={`Couldn't load order updates: ${orderError}`} />}
         {orderItemsError && <ErrorBanner message={`Couldn't load order items: ${orderItemsError}`} />}
         <div className="menu-toolbar">
-          <div className="category-tabs" role="tablist" aria-label="Menu categories">
-            {menuFilters.map((entry) => <button key={entry} className={entry === category ? "category-tab active" : "category-tab"} onClick={() => setCategory(entry)}>{entry}</button>)}
+          <div className="category-select-wrap">
+            <select
+              className="category-select"
+              aria-label="Choose a category"
+              value={category === "All" ? "" : category}
+              onChange={(event) => setCategory(event.target.value || "All")}
+            >
+              <option value="" disabled>Choose a category</option>
+              <option value="All">All items</option>
+              {menuFilters.filter((entry) => entry !== "All").map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+            </select>
           </div>
           {validTableId && table && <button className="cart-button" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /> Your order <span>{count}</span></button>}
         </div>
@@ -493,7 +501,7 @@ function CustomerMenu({ user }) {
           <div className="menu-grid">
             {filteredItems.map((item, index) => (
               <article className="menu-card" key={item.id}>
-                <div className="menu-card-art"><img src={menuImageForCategory(item.category)} alt={`${item.category || "Cafe"} menu`} loading="lazy" decoding="async" /></div>
+                <div className="menu-card-art"><img src={menuImageForItem(item)} alt={item.name} loading="lazy" decoding="async" /></div>
                 <div className="menu-card-body">
                   <div className="menu-item-heading"><div><span className="menu-item-category">{item.category || "Fresh today"}</span><h3>{item.name}</h3></div><div className="menu-item-price"><span>PRICE</span><strong>{money(item.price)}</strong></div></div>
                   {item.description && <p className="menu-item-description">{item.description}</p>}
@@ -860,7 +868,7 @@ function MenuManager({ items, error }) {
           <button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : "Add to the menu"} <Plus size={15} /></button>
         </form>
         <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">ON THE MENU TODAY</p><h2>All the good stuff</h2></div></div>
-          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><img src={menuImageForCategory(item.category)} alt="" loading="lazy" decoding="async" /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
+          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><img src={menuImageForItem(item)} alt="" loading="lazy" decoding="async" /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
         </section>
       </div>
     </div>

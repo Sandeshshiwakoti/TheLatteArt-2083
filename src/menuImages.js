@@ -1,3 +1,5 @@
+import menuItemImages from "./menuItemImages.json";
+
 const imageForCategory = {
   "Morning Breakfast": "/menu-images/breakfast.webp",
   Noodles: "/menu-images/noodles.webp",
@@ -31,4 +33,9 @@ const imageForCategory = {
 
 export function menuImageForCategory(category) {
   return imageForCategory[category] || "/menu-images/coffee.webp";
+}
+
+export function menuImageForItem(item) {
+  return menuItemImages[item?.name?.trim().toLowerCase()]
+    || menuImageForCategory(item?.category);
 }

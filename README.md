@@ -29,7 +29,7 @@ The customer menu uses the cafe's cropped official logo, hides staff sign-in on 
 
 Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
 
-Waiter and kitchen pages include an **Enable sound & notifications** control. Staff must enable it at the start of each staff session and grant browser notification permission; live alerts work while the app is open and connected. Background push delivery while the app is closed requires a trusted server sender, which is not included in the Spark-only setup. Customer checkout also plays a short confirmation sound.
+Manager, waiter, and kitchen pages include controls to enable alerts and install the app. On iPhone/iPad, open the site in Safari and use **Share → Add to Home Screen**; on Android, use **Install app** or the browser's **Add to Home screen** option. Staff must enable notifications on each device. On Firebase Spark, order alerts work only while the app is open and connected; installing the app does not keep it running after it is closed. Closed-app push notifications require Firebase Cloud Messaging with a trusted server sender, which is outside the free Spark-only setup. Customer checkout also plays a short confirmation sound.
 
 ## Data and analytics
 

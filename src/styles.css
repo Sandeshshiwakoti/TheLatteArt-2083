@@ -399,3 +399,173 @@ a { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .item-added-toast, .staff-alert-toast { animation-duration: .01ms; }
 }
+
+.workspace { font-size: 15px; }
+.sidebar-label { font-size: 11px; }
+.sidebar-item { min-height: 46px; font-size: 15px; }
+.sidebar-item b { min-width: 22px; height: 22px; font-size: 12px; }
+.sidebar-profile strong, .sidebar-cafe { font-size: 13px; }
+.sidebar-profile small, .sidebar-cafe small { font-size: 12px; }
+.workspace-heading .eyebrow { font-size: 12px; letter-spacing: 1.3px; }
+.workspace-heading .muted { font-size: 15px; line-height: 1.5; }
+.workspace-heading h1 { font-size: 38px; }
+.live-tag { padding: 8px 11px; font-size: 11px; }
+.metric-top { color: #665f55; }
+.metric-bottom { color: #6f685e; }
+.bar-value { color: #6f665b; }
+.bar-column small { color: #6f685e; }
+.metric-card { padding: 20px 18px 17px; }
+.metric-top { font-size: 14px; }
+.metric-card > strong { margin: 15px 0 12px; font-size: clamp(26px,2.4vw,34px); }
+.metric-bottom, .metric-bottom b { font-size: 12px; }
+.panel-heading .eyebrow { font-size: 11px; }
+.panel-heading h2 { font-size: 24px; }
+.select-wrap select, .dashboard-controls .button { min-height: 44px; font-size: 14px; }
+.chart-total { font-size: 30px; }
+.chart-total span { font-size: 13px; }
+.bar-chart { height: 165px; }
+.bar-value { height: 19px; font-size: 12px; }
+.bar-column small { font-size: 12px; }
+.insight-stat { padding: 16px 0; }
+.insight-stat span { color: #5f665c; }
+.insight-stat span { font-size: 14px; }
+.insight-stat strong { font-size: 27px; }
+.insight-stat strong small { font-size: 12px; }
+.table-performance { padding: 13px; }
+.table-performance-heading, .table-performance-row, .table-performance-row b, .table-performance > p { font-size: 12px; }
+.table-performance-row { grid-template-columns: minmax(0,1fr) minmax(90px,1fr) auto; gap: 10px; padding: 10px 0 5px; }
+.insight-footnote, .small-text { color: #70695f; font-size: 12px; }
+.recent-panel .panel-heading { margin-bottom: 16px; }
+.recent-panel th { padding: 12px 10px; color: #6e675e; font-size: 12px; }
+.recent-panel td { padding: 14px 10px; font-size: 14px; }
+.recent-panel td:first-child { min-width: 120px; }
+.recent-panel td:first-child small { font-size: 12px; }
+.recent-panel .order-status-pill { padding: 7px 10px; font-size: 12px; }
+.table-empty { padding: 24px 10px; font-size: 15px; }
+.order-number { font-size: 14px; }
+.order-number { color: #746b60; }
+.order-time { color: #6f685e; font-size: 14px; }
+.order-card .order-status-pill { padding: 8px 11px; font-size: 14px; }
+.order-card-meta strong { font-size: 23px; }
+.order-card-meta > span { font-size: 15px; }
+.order-card-meta > b { font-size: 18px; }
+.order-card-items div { padding: 10px 0; font-size: 18px; }
+.order-card-items b { font-size: 18px; }
+.order-line-rate { font-size: 14px; }
+.order-line-total { font-size: 18px; }
+.order-actions .button { min-height: 48px; padding: 11px 15px; font-size: 15px; }
+.saving-indicator { font-size: 14px; }
+.board-page .workspace-heading { margin-bottom: 20px; }
+.board-filters { margin: 16px 0; }
+.board-filters .category-tab { min-height: 42px; padding: 9px 14px; font-size: 14px; }
+.board-count { font-size: 14px; }
+
+@media (max-width: 960px) {
+  .metric-card { padding: 17px 14px; }
+  .metric-top { font-size: 13px; }
+  .metric-bottom, .metric-bottom b { font-size: 11px; }
+}
+
+@media (max-width: 700px) {
+  .topbar { height: 72px; }
+  .brand-logo { width: 82px; height: 58px; }
+  .brand-words strong { font-size: 18px; }
+  .brand-words small { font-size: 10px; }
+  .workspace-main { padding: 24px 14px 30px; }
+  .workspace-mobile-head { height: 50px; margin: -24px -14px 15px; padding: 0 15px; }
+  .workspace-mobile-head strong { font-size: 17px; }
+  .workspace-mobile-head .role-pill { font-size: 12px; }
+  .staff-alert-controls { margin-bottom: 14px; }
+  .board-page .workspace-heading { gap: 10px; margin-bottom: 15px; }
+  .board-page .workspace-heading h1 { font-size: 33px; }
+  .board-page .workspace-heading .muted { font-size: 15px; }
+  .board-page .workspace-heading .eyebrow { font-size: 12px; }
+  .board-page .workspace-heading > .live-tag { padding: 8px 10px; font-size: 10px; }
+  .board-filters { margin: 12px 0 15px; }
+  .board-filters .category-tab { min-height: 44px; padding: 9px 12px; font-size: 15px; }
+  .board-count { font-size: 14px; }
+  .order-card { padding: 17px; }
+  .order-number { font-size: 13px; }
+  .order-time { font-size: 14px; }
+  .order-card-meta strong { min-height: 62px; font-size: 27px; }
+  .order-card-meta > span { font-size: 16px; }
+  .order-card-meta > b { font-size: 19px; }
+  .order-card-items div { padding: 12px 0; font-size: 19px; }
+  .order-card-items b { font-size: 20px; }
+  .order-line-rate { font-size: 16px; }
+  .order-line-total { font-size: 18px; }
+  .order-actions .button { min-height: 54px; font-size: 17px; }
+  .staff-alert-button { min-height: 50px; font-size: 16px; }
+  .dashboard-page .workspace-heading { gap: 12px; }
+  .dashboard-page .workspace-heading h1 { font-size: 34px; }
+  .dashboard-page .workspace-heading .eyebrow { font-size: 11px; }
+  .dashboard-page .workspace-heading .muted { font-size: 14px; }
+  .dashboard-controls { justify-content: flex-start; }
+  .select-wrap select, .dashboard-controls .button { min-height: 46px; font-size: 15px; }
+  .metric-grid { gap: 10px; }
+  .metric-card { padding: 15px 13px; }
+  .metric-top { font-size: 13px; }
+  .metric-card > strong { font-size: 27px; }
+  .metric-bottom, .metric-bottom b { font-size: 11px; }
+  .sales-panel, .insight-panel, .recent-panel { padding: 16px; }
+  .panel-heading h2 { font-size: 23px; }
+  .chart-total { font-size: 28px; }
+  .bar-chart { gap: 7px; }
+  .bar-value, .bar-column small { font-size: 11px; }
+  .insight-stat span { font-size: 14px; }
+  .insight-stat strong { font-size: 26px; }
+  .table-performance-heading, .table-performance-row, .table-performance-row b, .table-performance > p { font-size: 12px; }
+  .recent-panel .table-scroll { margin: 0 -4px; }
+  .recent-panel table { min-width: 700px; }
+  .recent-panel th { font-size: 12px; }
+  .recent-panel td { font-size: 14px; }
+  .recent-panel td:first-child small { font-size: 12px; }
+}
+
+@media (max-width: 420px) {
+  .workspace-heading h1 { font-size: 32px; }
+  .order-card-meta strong { font-size: 25px; }
+  .order-card-items div { font-size: 18px; }
+  .order-line-rate { font-size: 15px; }
+  .order-line-total { font-size: 17px; }
+}
+
+.staff-alert-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px 20px;
+  padding: 18px 20px;
+}
+.staff-alert-copy { display: grid; gap: 5px; }
+.staff-alert-copy strong { color: #304a35; font-size: 18px; }
+.staff-alert-copy span { color: #625f56; font-size: 14px; }
+.staff-alert-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.staff-alert-button, .staff-install-button { width: auto; min-height: 48px; padding: 10px 15px; font-size: 15px; }
+.staff-install-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #d6d1c6;
+  border-radius: 6px;
+  background: #fffefa;
+  color: #4a463f;
+  font-weight: 700;
+  cursor: pointer;
+}
+.staff-install-button:disabled { cursor: default !important; color: #3e7048; opacity: 1; }
+.staff-alert-controls .staff-install-guide { grid-column: 1 / -1; color: #4f4b43; font-size: 14px; line-height: 1.55; }
+.staff-install-guide summary { width: fit-content; color: #3f6245; font-weight: 700; cursor: pointer; }
+.staff-install-guide p { margin: 10px 0 0; }
+.staff-alert-controls .staff-alert-limit { grid-column: 1 / -1; margin: 0; color: #5e5a51; font-size: 14px; line-height: 1.5; }
+.staff-alert-controls > p[role="alert"] { grid-column: 1 / -1; flex-basis: auto; color: #9a443c; }
+
+@media (max-width: 700px) {
+  .staff-alert-controls { gap: 12px; padding: 15px; }
+  .staff-alert-copy strong { font-size: 18px; }
+  .staff-alert-copy span { font-size: 14px; }
+  .staff-alert-actions { flex-direction: column; width: 100%; }
+  .staff-alert-button, .staff-install-button { width: 100%; min-height: 52px; font-size: 16px; }
+  .staff-alert-controls .staff-alert-limit, .staff-install-guide { font-size: 14px; }
+}

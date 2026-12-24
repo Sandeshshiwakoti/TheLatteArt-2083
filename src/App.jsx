@@ -123,6 +123,26 @@ function speakMessage(message) {
   }
 }
 
+async function displayStaffNotification(title, body, tag) {
+  if (typeof window.Notification === "undefined" || window.Notification.permission !== "granted") return;
+  const options = {
+    body,
+    icon: "/pwa-icons/icon-192.png",
+    badge: "/pwa-icons/icon-192.png",
+    tag: `latte-${tag}`,
+  };
+  if ("serviceWorker" in navigator) {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification(title, options);
+    return;
+  }
+  const notification = new window.Notification(title, options);
+  notification.onclick = () => {
+    window.focus();
+    notification.close();
+  };
+}
+
 function useCollection(path, enabled = true) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
@@ -195,6 +215,60 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [staffPage, setStaffPage] = useState("Overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [appInstalled, setAppInstalled] = useState(false);
+  const [installError, setInstallError] = useState("");
+  const [serviceWorkerError, setServiceWorkerError] = useState("");
+
+  useEffect(() => {
+    const checkInstalled = () => setAppInstalled(
+      window.matchMedia("(display-mode: standalone)").matches
+      || navigator.standalone === true,
+    );
+    const captureInstallPrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setAppInstalled(true);
+    };
+    checkInstalled();
+    window.addEventListener("beforeinstallprompt", captureInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", captureInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return undefined;
+    let active = true;
+    navigator.serviceWorker.register("/sw.js")
+      .then(() => {
+        if (active) setServiceWorkerError("");
+      })
+      .catch((reason) => {
+        if (active) setServiceWorkerError(`Couldn't prepare app notifications: ${reason.message}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const installApp = async () => {
+    if (!installPrompt) return;
+    setInstallError("");
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      setInstallPrompt(null);
+      if (choice.outcome === "accepted") setAppInstalled(true);
+    } catch (reason) {
+      setInstallError(`Couldn't open the install prompt: ${reason.message}`);
+    }
+  };
 
   useEffect(() => {
     if (!firebaseReady) return undefined;
@@ -289,6 +363,11 @@ export default function App() {
           setPage={setStaffPage}
           mobileNavOpen={mobileNavOpen}
           setMobileNavOpen={setMobileNavOpen}
+          installAvailable={Boolean(installPrompt)}
+          appInstalled={appInstalled}
+          installError={installError}
+          serviceWorkerError={serviceWorkerError}
+          onInstallApp={installApp}
         />
       ) : user && !user.isAnonymous ? (
         <AccessNotice error={profileError} onBack={leaveStaff} onSignOut={leaveStaff} />
@@ -697,7 +776,19 @@ function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, on
   );
 }
 
-function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobileNavOpen }) {
+function StaffWorkspace({
+  user,
+  profile,
+  page,
+  setPage,
+  mobileNavOpen,
+  setMobileNavOpen,
+  installAvailable,
+  appInstalled,
+  installError,
+  serviceWorkerError,
+  onInstallApp,
+}) {
   const role = profile.role;
   const [orders, ordersError, ordersLoading] = useCollection("orders");
   const [ordersWithItems, orderItemsError] = useOrderItems(orders);
@@ -708,6 +799,7 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [alertSetupError, setAlertSetupError] = useState("");
   const [staffAlert, setStaffAlert] = useState(null);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const priorOrderStatuses = useRef(new Map());
   const orderSnapshotInitialized = useRef(false);
   const staffAlertTimer = useRef(null);
@@ -723,6 +815,9 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
   const enableAlerts = async () => {
     setAlertSetupError("");
     const soundRequest = playAlertTone("enabled");
+    const registrationRequest = "serviceWorker" in navigator
+      ? navigator.serviceWorker.register("/sw.js")
+      : Promise.resolve(null);
     let permissionRequest = Promise.resolve("unsupported");
     let permissionError = "";
     try {
@@ -737,10 +832,16 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
     }
     let soundError = "";
     let permission = "unsupported";
+    let registrationError = "";
     try {
       await soundRequest;
     } catch (reason) {
       soundError = reason.message;
+    }
+    try {
+      await registrationRequest;
+    } catch (reason) {
+      registrationError = `Notification setup failed: ${reason.message}`;
     }
     try {
       permission = await permissionRequest;
@@ -751,7 +852,9 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
     const issues = [];
     if (soundError) issues.push(`Sound unavailable: ${soundError}`);
     if (permission === "denied") issues.push("Browser notifications are blocked; allow them in this site's browser settings.");
+    if (permission === "unsupported") issues.push("This browser does not support system notifications; in-app alerts and sound remain available while open.");
     if (permissionError) issues.push(permissionError);
+    if (registrationError) issues.push(registrationError);
     setAlertSetupError(issues.join(" "));
   };
   const alertStaff = (order, event) => {
@@ -763,17 +866,29 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
           sound: "ready",
           speech: `${tableName}, order ready.`,
         }
-      : role === "waiter"
+      : event === "cancelled"
         ? {
-            title: "New customer order",
-            body: `A new order from ${tableName} is waiting for you.`,
+            title: `${tableName} order cancelled`,
+            body: order.remark || `The order from ${tableName} was cancelled.`,
             sound: "newOrder",
           }
-        : {
-            title: `New order for ${tableName}`,
-            body: `The waiter sent an order from ${tableName} to the kitchen.`,
-            sound: "newOrder",
-          };
+        : role === "waiter"
+          ? {
+              title: "New customer order",
+              body: `A new order from ${tableName} is waiting for you.`,
+              sound: "newOrder",
+            }
+          : role === "kitchen"
+            ? {
+                title: `New order for ${tableName}`,
+                body: `The waiter sent an order from ${tableName} to the kitchen.`,
+                sound: "newOrder",
+              }
+            : {
+                title: "New customer order",
+                body: `A new order from ${tableName} is waiting for the team.`,
+                sound: "newOrder",
+              };
     const alertId = ++staffAlertSequence.current;
     setStaffAlert({ id: alertId, ...alert });
     if (staffAlertTimer.current) window.clearTimeout(staffAlertTimer.current);
@@ -784,21 +899,8 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
     if (event === "ready" && typeof navigator.vibrate === "function") {
       navigator.vibrate([180, 90, 180, 90, 320]);
     }
-    if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
-      try {
-        const notification = new window.Notification(alert.title, {
-          body: alert.body,
-          icon: "/menu-images/latte-logo.webp",
-          tag: `latte-${order.id}-${event}`,
-        });
-        notification.onclick = () => {
-          window.focus();
-          notification.close();
-        };
-      } catch (reason) {
-        setAlertSetupError(`Browser notification failed: ${reason.message}`);
-      }
-    }
+    displayStaffNotification(alert.title, alert.body, `${order.id}-${event}`)
+      .catch((reason) => setAlertSetupError(`Browser notification failed: ${reason.message}`));
   };
   useEffect(() => {
     if (ordersLoading) return;
@@ -815,6 +917,14 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
         alertStaff(order, "new");
       } else if (role === "waiter" && previousStatus !== "ready" && order.status === "ready") {
         alertStaff(order, "ready");
+      } else if (role === "waiter" && previousStatus !== "cancelled" && order.status === "cancelled") {
+        alertStaff(order, "cancelled");
+      } else if (role === "manager" && previousStatus === undefined && order.status === "pending_waiter") {
+        alertStaff(order, "new");
+      } else if (role === "manager" && previousStatus !== "ready" && order.status === "ready") {
+        alertStaff(order, "ready");
+      } else if (role === "manager" && previousStatus !== "cancelled" && order.status === "cancelled") {
+        alertStaff(order, "cancelled");
       }
       priorOrderStatuses.current.set(order.id, order.status);
     }
@@ -849,16 +959,42 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
           <button className="icon-button" onClick={() => setMobileNavOpen(!mobileNavOpen)} aria-label="Toggle navigation"><MenuIcon size={20} /></button>
           <strong>{activePage}</strong><span className="role-pill">{role}</span>
         </div>
-        {role !== "manager" && (
-          <div className="staff-alert-controls">
+        <section className="staff-alert-controls" aria-label="App installation and notifications">
+          <div className="staff-alert-copy">
+            <strong>Alerts on this device</strong>
+            <span>Enable this on every manager, waiter, and kitchen device.</span>
+          </div>
+          <div className="staff-alert-actions">
             <button type="button" className="staff-alert-button" onClick={enableAlerts} disabled={alertsEnabled}>
               {alertsEnabled ? <BellRing size={18} /> : <Bell size={18} />}
-              {alertsEnabled ? "Sound alerts enabled" : "Enable sound & notifications"}
+              {alertsEnabled ? "Alerts enabled" : "Enable notifications & sound"}
             </button>
-            <span>Keep this page open for live order alerts.</span>
-            {alertSetupError && <p role="alert">{alertSetupError}</p>}
+            <button
+              type="button"
+              className="staff-install-button"
+              disabled={appInstalled}
+              onClick={() => {
+                if (installAvailable) onInstallApp();
+                else setInstallGuideOpen((open) => !open);
+              }}
+            >
+              <Download size={18} />
+              {appInstalled ? "App installed" : installAvailable ? "Install app" : "Install instructions"}
+            </button>
           </div>
-        )}
+          <details className="staff-install-guide" open={installGuideOpen}>
+            <summary onClick={(event) => {
+              event.preventDefault();
+              setInstallGuideOpen((open) => !open);
+            }}>Phone setup steps</summary>
+            <p><strong>iPhone/iPad:</strong> open this page in Safari, tap Share, then <strong>Add to Home Screen</strong>. Open the installed app and enable notifications here.</p>
+            <p><strong>Android:</strong> tap <strong>Install app</strong>. If there is no install prompt, open Chrome’s menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+          </details>
+          <p className="staff-alert-limit">Installing adds an app icon; it does not keep the app running after you close it. On Firebase Spark, order alerts work only while this app is open and connected.</p>
+          {installError && <p role="alert">{installError}</p>}
+          {serviceWorkerError && <p role="alert">{serviceWorkerError}</p>}
+          {alertSetupError && <p role="alert">{alertSetupError}</p>}
+        </section>
         {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
         {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} />}
         {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}

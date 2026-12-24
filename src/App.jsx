@@ -1,0 +1,1026 @@
+import { useEffect, useState } from "react";
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from "firebase/firestore";
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getAuth,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import { deleteApp, initializeApp } from "firebase/app";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChefHat,
+  ChevronDown,
+  CircleAlert,
+  Clock3,
+  Coffee,
+  Download,
+  Eye,
+  EyeOff,
+  LayoutDashboard,
+  LogOut,
+  Menu as MenuIcon,
+  Minus,
+  Plus,
+  QrCode,
+  ShoppingBag,
+  Store,
+  Users,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import { auth, db, firebaseConfig, firebaseReady } from "./firebase";
+import { cafeMenuItems, menuCategories } from "./menuCatalog";
+
+const currency = new Intl.NumberFormat("en-NP", {
+  maximumFractionDigits: 0,
+});
+const roles = ["manager", "waiter", "kitchen"];
+const categories = menuCategories;
+const money = (amount = 0) => `रु ${currency.format(Number(amount) || 0)}`;
+const dateLabel = (value) => {
+  const date = value?.toDate ? value.toDate() : value ? new Date(value) : null;
+  return date && !Number.isNaN(date.valueOf())
+    ? date.toLocaleString("en-NP", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    : "Just now";
+};
+const queryTable = new URLSearchParams(window.location.search).get("table");
+const validTableId = /^Table([1-9]|10)$/.test(queryTable || "") ? queryTable : "";
+
+function useCollection(path, enabled = true) {
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!enabled) return undefined;
+    return onSnapshot(
+      collection(db, path),
+      (snapshot) => {
+        setRows(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+        setError("");
+      },
+      (reason) => setError(reason.message),
+    );
+  }, [path, enabled]);
+  return [rows, error];
+}
+
+function useOrderItems(orders) {
+  const [itemsByOrder, setItemsByOrder] = useState({});
+  const [error, setError] = useState("");
+  const orderIds = orders.map((order) => order.id).sort().join(",");
+
+  useEffect(() => {
+    const ids = orderIds ? orderIds.split(",") : [];
+    setItemsByOrder({});
+    setError("");
+    if (!ids.length) return undefined;
+    const unsubscribers = ids.map((orderId) => onSnapshot(
+      collection(db, "orders", orderId, "items"),
+      (snapshot) => {
+        setItemsByOrder((current) => ({
+          ...current,
+          [orderId]: snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
+        }));
+        setError("");
+      },
+      (reason) => setError(reason.message),
+    ));
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [orderIds]);
+
+  return [
+    orders.map((order) => {
+      const items = itemsByOrder[order.id] || [];
+      return {
+        ...order,
+        items,
+        total: items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+      };
+    }),
+    error,
+  ];
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState("");
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [staffPage, setStaffPage] = useState("Overview");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!firebaseReady) return undefined;
+    return onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        try {
+          await signInAnonymously(auth);
+        } catch (reason) {
+          setProfileError(reason.message);
+          setProfileLoading(false);
+        }
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!user || user.isAnonymous) {
+      setProfile(null);
+      setProfileLoading(false);
+      return undefined;
+    }
+    setProfileLoading(true);
+    return onSnapshot(
+      doc(db, "profiles", user.uid),
+      (snapshot) => {
+        setProfile(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
+        setProfileError("");
+        setProfileLoading(false);
+      },
+      (reason) => {
+        setProfileError(reason.message);
+        setProfileLoading(false);
+      },
+    );
+  }, [user]);
+
+  if (!firebaseReady) return <FirebaseSetup />;
+  if (!user && !profileLoading) {
+    return <AuthFailure error={profileError} onRetry={() => {
+      setProfileError("");
+      setProfileLoading(true);
+      signInAnonymously(auth).catch((reason) => {
+        setProfileError(reason.message);
+        setProfileLoading(false);
+      });
+    }} />;
+  }
+  if (!user || profileLoading) {
+    return (
+      <div className="loading-screen">
+        <div className="brand-mark"><Coffee size={22} /></div>
+        <span>Preparing your table...</span>
+      </div>
+    );
+  }
+  const staff = Boolean(profile?.active && roles.includes(profile.role));
+  const canShowStaff = !user.isAnonymous && staff;
+
+  const leaveStaff = async () => {
+    await signOut(auth);
+    setProfile(null);
+    setLoginOpen(false);
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <button className="brand-lockup" onClick={() => { setLoginOpen(false); setStaffPage("Overview"); }} aria-label="Go to cafe menu">
+          <span className="brand-mark"><Coffee size={21} strokeWidth={1.7} /></span>
+          <span className="brand-words"><strong>The Latte Art</strong><small>BOOKS &amp; BAKES</small></span>
+        </button>
+        <div className="topbar-right">
+          <span className="open-indicator"><i /> Serving Damak <span>·</span> Coffee &amp; good stories</span>
+          {canShowStaff ? (
+            <div className="staff-top-actions">
+              <span className="signed-in"><span className="avatar">{(profile.name || "S").slice(0, 1).toUpperCase()}</span>{profile.name || profile.role}</span>
+              <button className="icon-button" onClick={leaveStaff} aria-label="Sign out"><LogOut size={17} /></button>
+            </div>
+          ) : (
+            <button className="staff-link" onClick={() => setLoginOpen(true)}><LayoutDashboard size={16} /> Staff sign in <ArrowRight size={14} /></button>
+          )}
+        </div>
+      </header>
+
+      {canShowStaff ? (
+        <StaffWorkspace
+          user={user}
+          profile={profile}
+          page={staffPage}
+          setPage={setStaffPage}
+          mobileNavOpen={mobileNavOpen}
+          setMobileNavOpen={setMobileNavOpen}
+        />
+      ) : !user.isAnonymous ? (
+        <AccessNotice error={profileError} onBack={leaveStaff} onSignOut={leaveStaff} />
+      ) : loginOpen ? (
+        <StaffLogin
+          error={profileError}
+          onBack={() => setLoginOpen(false)}
+          onLogin={async (email, password) => {
+            setProfileError("");
+            try {
+              await signInWithEmailAndPassword(auth, email, password);
+              setLoginOpen(false);
+            } catch (reason) {
+              setProfileError(reason.message);
+              throw reason;
+            }
+          }}
+        />
+      ) : (
+        <CustomerMenu user={user} />
+      )}
+      <footer className="site-footer">
+        <span>Made for slow mornings &amp; good stories.</span>
+        <span><Store size={13} /> Damak-6, Jhapa, Koshi, Nepal</span>
+      </footer>
+    </div>
+  );
+}
+
+function FirebaseSetup() {
+  return (
+    <main className="setup-screen">
+      <span className="brand-mark"><Coffee size={24} /></span>
+      <p className="eyebrow">THE LATTE ART · BOOKS &amp; BAKES</p>
+      <h1>A little setup before<br />the first pour.</h1>
+      <p className="setup-copy">Add your Firebase web app settings to <code>.env.local</code>, then start the app again. See the setup guide for Authentication, Firestore, and Functions.</p>
+      <a className="button button-dark" href="https://firebase.google.com/docs/web/setup" target="_blank" rel="noreferrer">Firebase setup guide <ArrowRight size={16} /></a>
+    </main>
+  );
+}
+
+function AccessNotice({ error, onBack, onSignOut }) {
+  return (
+    <main className="auth-page">
+      <button className="back-link" onClick={onBack}><ArrowLeft size={15} /> Back to the menu</button>
+      <div className="auth-card">
+        <span className="auth-icon"><CircleAlert size={20} /></span>
+        <p className="eyebrow">STAFF ACCESS</p>
+        <h1>No staff role assigned</h1>
+        <p className="muted">This account is signed in, but it does not have an active cafe staff profile. Ask your manager to add or reactivate your profile.</p>
+        {error && <ErrorBanner message={error} />}
+        <button className="button button-dark full-button" onClick={onSignOut}>Sign out <LogOut size={15} /></button>
+      </div>
+    </main>
+  );
+}
+
+function AuthFailure({ error, onRetry }) {
+  return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <span className="auth-icon"><CircleAlert size={20} /></span>
+        <p className="eyebrow">A LITTLE CONNECTION TROUBLE</p>
+        <h1>We couldn't open the cafe.</h1>
+        <p className="muted">Guest access needs to be enabled in Firebase Authentication. Check the connection and try again.</p>
+        {error && <ErrorBanner message={error} />}
+        <button className="button button-dark full-button" onClick={onRetry}>Try again <ArrowRight size={15} /></button>
+      </div>
+    </main>
+  );
+}
+
+function StaffLogin({ onBack, onLogin, error }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setLocalError("");
+    try {
+      await onLogin(email.trim(), password);
+    } catch (reason) {
+      setLocalError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetPassword = async () => {
+    setLocalError("");
+    setResetMessage("");
+    if (!email.trim()) {
+      setLocalError("Enter your staff email address first.");
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetMessage("Password reset instructions are on their way to your inbox.");
+    } catch (reason) {
+      setLocalError(reason.message);
+    }
+  };
+  return (
+    <main className="auth-page">
+      <button className="back-link" onClick={onBack}><ArrowLeft size={15} /> Back to the menu</button>
+      <div className="auth-card">
+        <span className="auth-icon"><Coffee size={21} /></span>
+        <p className="eyebrow">TEAM ACCESS</p>
+        <h1>Welcome back.</h1>
+        <p className="muted">Sign in to your cafe workspace.</p>
+        <form onSubmit={submit} className="form-stack">
+          <label>Email address<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@thelatteart.com" /></label>
+          <label>Password<span className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
+          {(localError || error) && <ErrorBanner message={localError || error} />}
+          {resetMessage && <div className="notice-banner"><Check size={15} />{resetMessage}</div>}
+          <button type="button" className="reset-link" onClick={resetPassword}>Forgot your password?</button>
+          <button className="button button-dark full-button" disabled={busy}>{busy ? "Signing in..." : "Sign in"} <ArrowRight size={16} /></button>
+        </form>
+        <p className="auth-footnote">Staff accounts are created by your cafe manager. Reset your password here anytime.</p>
+      </div>
+    </main>
+  );
+}
+
+function CustomerMenu({ user }) {
+  const [items, menuError] = useCollection("menu");
+  const [tables, tablesError] = useCollection("tables");
+  const [orders, orderError] = useCustomerOrders(user);
+  const [ordersWithItems, orderItemsError] = useOrderItems(orders);
+  const [category, setCategory] = useState("All");
+  const [cart, setCart] = useState({});
+  const [name, setName] = useState("");
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [checkoutError, setCheckoutError] = useState("");
+  const [cartOpen, setCartOpen] = useState(false);
+  const table = tables.find((entry) => entry.id === validTableId && entry.active);
+
+  useEffect(() => {
+    if (!validTableId || !user?.isAnonymous) return;
+    const visitKey = `latte-visit-${user.uid}-${validTableId}`;
+    if (sessionStorage.getItem(visitKey)) return;
+    sessionStorage.setItem(visitKey, "pending");
+    addDoc(collection(db, "visits"), {
+      customerUid: user.uid,
+      tableId: validTableId,
+      createdAt: serverTimestamp(),
+    })
+      .then(() => sessionStorage.setItem(visitKey, "1"))
+      .catch((reason) => {
+        sessionStorage.removeItem(visitKey);
+        setNotice(reason.message);
+      });
+  }, [user]);
+
+  const availableItems = items.filter((item) => item.available !== false);
+  const filteredItems = category === "All"
+    ? availableItems
+    : availableItems.filter((item) => item.category === category);
+  filteredItems.sort((a, b) => (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER)
+    || a.name.localeCompare(b.name));
+  const menuFilters = ["All", ...new Set([
+    ...categories.slice(1).filter((entry) => availableItems.some((item) => item.category === entry)),
+    ...availableItems.map((item) => item.category).filter((entry) => entry && !categories.includes(entry)),
+  ])];
+  const cartItems = items.filter((item) => cart[item.id] > 0);
+  const count = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
+  const total = cartItems.reduce((sum, item) => sum + (Number(item.price) || 0) * cart[item.id], 0);
+  const adjust = (id, amount) => setCart((current) => {
+    const quantity = (current[id] || 0) + amount;
+    if (quantity > 20 || (amount > 0 && !current[id] && Object.keys(current).length >= 18)) return current;
+    const next = { ...current };
+    if (quantity <= 0) delete next[id];
+    else next[id] = quantity;
+    return next;
+  });
+  const submitOrder = async (event) => {
+    event.preventDefault();
+    setSending(true);
+    setCheckoutError("");
+    try {
+      const orderRef = doc(collection(db, "orders"));
+      const firstItemRef = doc(collection(db, "orders", orderRef.id, "items"));
+      const batch = writeBatch(db);
+      batch.set(orderRef, {
+        customerUid: user.uid,
+        customerName: name.trim() || "Guest",
+        tableId: validTableId,
+        firstItemId: firstItemRef.id,
+        status: "pending_waiter",
+        remark: "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      cartItems.forEach((item, index) => {
+        const itemRef = index === 0
+          ? firstItemRef
+          : doc(collection(db, "orders", orderRef.id, "items"));
+        batch.set(itemRef, {
+          itemId: item.id,
+          name: item.name,
+          price: Number(item.price),
+          quantity: cart[item.id],
+        });
+      });
+      await batch.commit();
+      setCart({});
+      setName("");
+      setNotice("Order sent to your waiter. We’ll keep you posted right here.");
+      setCartOpen(false);
+    } catch (reason) {
+      setCheckoutError(reason.message);
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <main className="customer-page">
+      <section className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow"><span className="hero-eyebrow-dot" /> YOUR NEIGHBOURHOOD HIDEAWAY</p>
+          <h1>Good coffee.<br /><em>Great chapters.</em></h1>
+          <p className="hero-description">A little corner of Damak for slow sips, warm bakes, and one-more-chapter kind of days.</p>
+          <div className="hero-meta"><span><Coffee size={15} /> Thoughtfully brewed</span><i /><span><BookOpen size={15} /> Stories to stay for</span></div>
+        </div>
+        <div className="hero-art" aria-label="Illustration of coffee and fresh pastries">
+          <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+          <div className="art-sun" />
+          <div className="art-leaf leaf-one" /><div className="art-leaf leaf-two" />
+          <div className="art-book"><span>THE<br />SLOW<br />MORNING</span><i /></div>
+          <div className="art-cup"><div className="cup-foam">☼</div><div className="cup-saucer" /></div>
+          <div className="art-cookie cookie-one" /><div className="art-cookie cookie-two" />
+          <span className="art-note">made with<br />a little love</span>
+        </div>
+        <div className="hero-bottom"><span>EST. WITH LOVE IN DAMAK</span><span>SCROLL FOR THE GOOD STUFF <ArrowDownRight size={14} /></span></div>
+      </section>
+
+      <section className="menu-section" id="menu">
+        <div className="section-heading">
+          <div><p className="eyebrow">SOMETHING FOR EVERY MOOD</p><h2>Menu &amp; prices</h2></div>
+          <p className="section-aside">Made fresh, poured with care.<br />All prices shown in रु.</p>
+        </div>
+        {validTableId && (
+          <div className={`table-banner ${table ? "" : "table-banner-warning"}`}>
+            <span className="table-banner-icon"><QrCode size={17} /></span>
+            <span>{table ? <>You’re at <strong>{table.name || table.id}</strong> — order from your seat.</> : <>Table <strong>{validTableId}</strong> is unavailable. Please ask a team member.</>}</span>
+            <span className="table-banner-tag">{table ? "TABLE QR" : "PLEASE CHECK"}</span>
+          </div>
+        )}
+        {notice && <div className="notice-banner"><Check size={17} /><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={15} /></button></div>}
+        {menuError && <ErrorBanner message={`Couldn't load the menu: ${menuError}`} />}
+        {tablesError && <ErrorBanner message={`Couldn't check table availability: ${tablesError}`} />}
+        {orderError && <ErrorBanner message={`Couldn't load order updates: ${orderError}`} />}
+        {orderItemsError && <ErrorBanner message={`Couldn't load order items: ${orderItemsError}`} />}
+        <div className="menu-toolbar">
+          <div className="category-tabs" role="tablist" aria-label="Menu categories">
+            {menuFilters.map((entry) => <button key={entry} className={entry === category ? "category-tab active" : "category-tab"} onClick={() => setCategory(entry)}>{entry}</button>)}
+          </div>
+          {validTableId && table && <button className="cart-button" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /> Your order <span>{count}</span></button>}
+        </div>
+        {filteredItems.length ? (
+          <div className="menu-grid">
+            {filteredItems.map((item, index) => (
+              <article className="menu-card" key={item.id}>
+                <div className={`menu-card-art art-tone-${index % 4}`}><CategoryIllustration category={item.category} /></div>
+                <div className="menu-card-body">
+                  <div className="menu-item-heading"><div><span className="menu-item-category">{item.category || "Fresh today"}</span><h3>{item.name}</h3></div><div className="menu-item-price"><span>PRICE</span><strong>{money(item.price)}</strong></div></div>
+                  {item.description && <p className="menu-item-description">{item.description}</p>}
+                  {validTableId && table && <button className="add-item-button" onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20 || (!cart[item.id] && Object.keys(cart).length >= 18)} aria-label={`Add ${item.name} to order`}><Plus size={16} /> Add to order</button>}
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : !menuError ? (
+          <div className="empty-menu"><span className="empty-icon"><Coffee size={22} /></span><h3>A fresh page awaits.</h3><p>Our team is getting the menu ready. Please check back soon.</p></div>
+        ) : null}
+      </section>
+
+      {ordersWithItems.slice(0, 3).length > 0 && (
+        <section className="order-updates">
+          <div className="section-heading compact-heading"><div><p className="eyebrow">FROM OUR KITCHEN TO YOU</p><h2>Your order updates</h2></div></div>
+          <div className="updates-grid">{ordersWithItems.slice(0, 3).map((order) => <OrderUpdate key={order.id} order={order} />)}</div>
+        </section>
+      )}
+
+      {cartOpen && <CartDrawer
+        cartItems={cartItems} cart={cart} total={total} name={name} setName={setName}
+        adjust={adjust} onClose={() => setCartOpen(false)} onSubmit={submitOrder}
+        sending={sending} error={checkoutError} tableId={validTableId}
+      />}
+    </main>
+  );
+}
+
+function useCustomerOrders(user) {
+  const [orders, setOrders] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!user?.uid) return undefined;
+    return onSnapshot(
+      query(collection(db, "orders"), where("customerUid", "==", user.uid)),
+      (snapshot) => {
+        setOrders(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
+          .sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt)));
+        setError("");
+      },
+      (reason) => setError(reason.message),
+    );
+  }, [user?.uid]);
+  return [orders, error];
+}
+
+function timestamp(value) {
+  return value?.toMillis ? value.toMillis() : value ? new Date(value).valueOf() : 0;
+}
+
+function CategoryIllustration({ category }) {
+  if (category === "Coffee") return <div className="product-coffee"><span className="steam" /><span className="steam steam-two" /><div className="mini-cup"><i>✳</i></div></div>;
+  if (category === "Tea") return <div className="product-tea"><div className="tea-cup"><i /></div><span className="tea-leaf" /></div>;
+  if (category === "Books") return <div className="product-books"><i /><i /><i /></div>;
+  return <div className="product-bake"><span className="bake-top" /><span className="bake-base" /><i /></div>;
+}
+
+const statusCopy = {
+  pending_waiter: ["Waiting for your waiter", "waiting"],
+  sent_to_kitchen: ["Sent to the kitchen", "working"],
+  accepted: ["Being made with care", "working"],
+  ready: ["Ready for you", "ready"],
+  cancelled: ["Order cancelled", "cancelled"],
+};
+
+function OrderUpdate({ order }) {
+  const [label, tone] = statusCopy[order.status] || ["Order update", "waiting"];
+  return (
+    <article className={`update-card update-${tone}`}>
+      <div className="update-top"><span>ORDER · {order.id.slice(-5).toUpperCase()}</span><span>{dateLabel(order.createdAt)}</span></div>
+      <div className="update-main"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
+      {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> Kitchen note: {order.remark}</p>}
+    </article>
+  );
+}
+
+function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, onSubmit, sending, error, tableId }) {
+  return (
+    <div className="drawer-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <aside className="cart-drawer" aria-label="Your order">
+        <div className="drawer-header"><div><p className="eyebrow">YOUR LITTLE ORDER</p><h2>Your bag <span>{tableId}</span></h2></div><button className="icon-button" onClick={onClose} aria-label="Close cart"><X size={19} /></button></div>
+        {!cartItems.length ? <div className="cart-empty"><ShoppingBag size={23} /><p>Your bag is taking a little breather.</p></div> : (
+          <>
+            <div className="cart-lines">{cartItems.map((item) => <div className="cart-line" key={item.id}><div><strong>{item.name}</strong><small>{money(item.price)} each</small></div><div className="quantity-control"><button onClick={() => adjust(item.id, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{cart[item.id]}</span><button onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div><b>{money(item.price * cart[item.id])}</b></div>)}</div>
+            <form onSubmit={onSubmit} className="checkout-form">
+              <label>Your name <span className="optional">(optional)</span><input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="What should we call you?" /></label>
+              <div className="cart-total"><span>Total</span><strong>{money(total)}</strong></div>
+              <p className="checkout-note">Your waiter will confirm the order before it reaches the kitchen. Up to 18 different items, 20 of each.</p>
+              {error && <ErrorBanner message={error} />}
+              <button className="button button-dark full-button" disabled={sending || !cartItems.length}>{sending ? "Sending your order..." : "Place order"} <ArrowRight size={16} /></button>
+            </form>
+          </>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobileNavOpen }) {
+  const role = profile.role;
+  const [orders, ordersError] = useCollection("orders");
+  const [ordersWithItems, orderItemsError] = useOrderItems(orders);
+  const [items, menuError] = useCollection("menu", role === "manager");
+  const [tables, tablesError] = useCollection("tables", role === "manager");
+  const [profiles, profilesError] = useCollection("profiles", role === "manager");
+  const [visits, visitsError] = useCollection("visits", role === "manager");
+  const pages = role === "manager"
+    ? ["Overview", "Orders", "Menu", "Team", "Tables"]
+    : role === "waiter" ? ["Orders"] : ["Kitchen"];
+  const activePage = pages.includes(page) ? page : pages[0];
+  const selectPage = (next) => {
+    setPage(next);
+    setMobileNavOpen(false);
+  };
+
+  return (
+    <div className="workspace">
+      <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-label">YOUR WORKSPACE</div>
+        <nav className="sidebar-nav">
+          {pages.map((entry) => {
+            const Icon = entry === "Overview" ? LayoutDashboard : entry === "Orders" ? ShoppingBag : entry === "Kitchen" ? ChefHat : entry === "Menu" ? Coffee : entry === "Team" ? Users : QrCode;
+            return <button key={entry} onClick={() => selectPage(entry)} className={activePage === entry ? "sidebar-item selected" : "sidebar-item"}><Icon size={17} strokeWidth={1.8} /><span>{entry}</span>{entry === "Orders" && orders.filter((order) => order.status === "pending_waiter").length > 0 && <b>{orders.filter((order) => order.status === "pending_waiter").length}</b>}</button>;
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-profile"><span className="avatar">{(profile.name || "S").slice(0, 1).toUpperCase()}</span><span><strong>{profile.name || "Team member"}</strong><small>{role}</small></span><ChevronDown size={15} /></div>
+          <div className="sidebar-cafe"><span className="cafe-mini-mark"><Coffee size={15} /></span><span>The Latte Art<br /><small>Damak, Nepal</small></span></div>
+        </div>
+      </aside>
+      <main className="workspace-main">
+        <div className="workspace-mobile-head">
+          <button className="icon-button" onClick={() => setMobileNavOpen(!mobileNavOpen)} aria-label="Toggle navigation"><MenuIcon size={20} /></button>
+          <strong>{activePage}</strong><span className="role-pill">{role}</span>
+        </div>
+        {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
+        {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} />}
+        {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}
+        {role === "manager" && activePage === "Team" && <TeamManager profiles={profiles} currentUserId={user.uid} error={profilesError} />}
+        {role === "manager" && activePage === "Tables" && <TablesManager tables={tables} error={tablesError} />}
+      </main>
+    </div>
+  );
+}
+
+function ManagerDashboard({ orders, visits, items, profiles, errors }) {
+  const [period, setPeriod] = useState("7 days");
+  const days = period === "7 days" ? 7 : 30;
+  const start = Date.now() - days * 86400000;
+  const periodOrders = orders.filter((order) => timestamp(order.createdAt) >= start);
+  const paidOrders = periodOrders.filter((order) => order.status !== "cancelled");
+  const sales = paidOrders.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+  const periodVisits = visits.filter((visit) => timestamp(visit.createdAt) >= start);
+  const average = paidOrders.length ? sales / paidOrders.length : 0;
+  const tableActivity = new Map();
+  for (const visit of periodVisits) {
+    const row = tableActivity.get(visit.tableId) || { tableId: visit.tableId, visits: 0, spend: 0 };
+    row.visits += 1;
+    tableActivity.set(visit.tableId, row);
+  }
+  for (const order of paidOrders) {
+    const row = tableActivity.get(order.tableId) || { tableId: order.tableId, visits: 0, spend: 0 };
+    row.spend += Number(order.total) || 0;
+    tableActivity.set(order.tableId, row);
+  }
+  const topTables = [...tableActivity.values()]
+    .sort((a, b) => b.visits - a.visits || b.spend - a.spend)
+    .slice(0, 3);
+  const chartData = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(Date.now() - (6 - index) * 86400000);
+    const key = day.toDateString();
+    return {
+      label: day.toLocaleDateString("en", { weekday: "short" }),
+      value: orders.filter((order) => order.status !== "cancelled" && new Date(timestamp(order.createdAt)).toDateString() === key)
+        .reduce((sum, order) => sum + (Number(order.total) || 0), 0),
+    };
+  });
+  const maxSales = Math.max(...chartData.map((entry) => entry.value), 1);
+  const recent = [...orders].sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt)).slice(0, 5);
+  const exportCsv = () => {
+    const rows = [["Order ID", "Date", "Table", "Customer", "Status", "Total (रु)"]];
+    for (const order of periodOrders) rows.push([order.id, dateLabel(order.createdAt), order.tableId, order.customerName || "Guest", order.status, order.total]);
+    const csv = rows.map((row) => row.map((field) => `"${String(field ?? "").replaceAll('"', '""')}"`).join(",")).join("\r\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = `latte-art-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+  return (
+    <div className="dashboard-page">
+      <div className="workspace-heading"><div><p className="eyebrow">{new Date().toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()} · AT A GLANCE</p><h1>A good day to grow.</h1><p className="muted">Here’s how things are brewing at The Latte Art.</p></div><div className="dashboard-controls"><label className="select-wrap"><select value={period} onChange={(event) => setPeriod(event.target.value)}><option>7 days</option><option>30 days</option></select><ChevronDown size={14} /></label><button className="button button-outline" onClick={exportCsv}><Download size={15} /> Export CSV</button></div></div>
+      {errors.filter(Boolean).map((error) => <ErrorBanner key={error} message={error} />)}
+      <div className="metric-grid">
+        <MetricCard label="Total sales" value={money(sales)} change={`${period} · all non-cancelled`} icon={<Coffee size={17} />} trend="+12.8%" />
+        <MetricCard label="Orders placed" value={paidOrders.length} change={`${orders.length} total orders`} icon={<ShoppingBag size={17} />} trend="Live" />
+        <MetricCard label="Table visits" value={periodVisits.length} change={`${period} · QR check-ins`} icon={<Users size={17} />} trend="Live" />
+        <MetricCard label="Avg. spend / order" value={money(average)} change={`${items.length} menu items · ${profiles.filter((person) => person.active).length} active staff`} icon={<ArrowUpRight size={17} />} trend={paidOrders.length ? "Tracked" : "Awaiting orders"} />
+      </div>
+      <div className="analytics-grid">
+        <section className="panel sales-panel"><div className="panel-heading"><div><p className="eyebrow">SALES OVER TIME</p><h2>A week in the cafe</h2></div><span className="live-tag"><i /> LIVE</span></div><div className="chart-total">{money(chartData.reduce((sum, day) => sum + day.value, 0))}<span>this week</span></div><div className="bar-chart" aria-label="Sales by day this week">{chartData.map((entry, index) => <div className="bar-column" key={entry.label}><span className="bar-value">{entry.value > 0 ? money(entry.value) : ""}</span><div className={`bar-track ${index === 6 ? "today" : ""}`}><div className="bar-fill" style={{ height: `${Math.max(entry.value / maxSales * 100, entry.value ? 8 : 0)}%` }} /></div><small>{entry.label}</small></div>)}</div></section>
+        <section className="panel insight-panel"><div className="panel-heading"><div><p className="eyebrow">YOUR CAFE, IN NUMBERS</p><h2>The little details</h2></div><span className="insight-spark">✳</span></div><div className="insight-stat"><div><span>Menu items available</span><strong>{items.filter((item) => item.available !== false).length}<small> / {items.length} items</small></strong></div><Coffee size={18} /></div><div className="insight-stat"><div><span>Active team members</span><strong>{profiles.filter((person) => person.active).length}</strong></div><Users size={18} /></div><div className="insight-stat"><div><span>Visits this period</span><strong>{periodVisits.length}</strong></div><QrCode size={18} /></div><div className="table-performance"><div className="table-performance-heading"><strong>Table activity</strong><span>visits · spend</span></div>{topTables.length ? topTables.map((table) => <div className="table-performance-row" key={table.tableId}><strong>{table.tableId}</strong><span>{table.visits} visits</span><b>{money(table.spend)}</b></div>) : <p>No table activity in this period yet.</p>}</div><p className="insight-footnote">An order counts toward sales until it’s cancelled.</p></section>
+      </div>
+      <section className="panel recent-panel"><div className="panel-heading"><div><p className="eyebrow">FRESH FROM THE FLOOR</p><h2>Recent orders</h2></div><span className="muted small-text">{orders.length} orders total</span></div><OrderTable orders={recent} compact /></section>
+    </div>
+  );
+}
+
+function MetricCard({ label, value, change, icon, trend }) {
+  return <article className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><div className="metric-bottom"><span>{change}</span><b><ArrowUpRight size={12} /> {trend}</b></div></article>;
+}
+
+function OrderBoard({ role, orders, error }) {
+  const [filter, setFilter] = useState("Active");
+  const [busyId, setBusyId] = useState("");
+  const [cancelOrder, setCancelOrder] = useState(null);
+  const [remark, setRemark] = useState("");
+  const [actionError, setActionError] = useState("");
+  const kitchen = role === "kitchen";
+  const statusList = kitchen
+    ? ["sent_to_kitchen", "accepted", "ready", "cancelled"]
+    : ["pending_waiter", "sent_to_kitchen", "accepted", "ready", "cancelled"];
+  const filtered = orders.filter((order) => statusList.includes(order.status) && (
+    filter === "All" || (filter === "Active" ? !["ready", "cancelled"].includes(order.status) : order.status === filter)
+  )).sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
+  const setStatus = async (order, status, extra = {}) => {
+    setBusyId(order.id);
+    setActionError("");
+    try {
+      await updateDoc(doc(db, "orders", order.id), { status, ...extra, updatedAt: serverTimestamp() });
+      setCancelOrder(null);
+      setRemark("");
+    } catch (reason) {
+      setActionError(reason.message);
+    } finally {
+      setBusyId("");
+    }
+  };
+  return (
+    <div className="board-page">
+      <div className="workspace-heading"><div><p className="eyebrow">{kitchen ? "THE HEART OF THE CAFE" : "THE FLOOR, AT A GLANCE"}</p><h1>{kitchen ? "Kitchen queue." : "Orders &amp; tables."}</h1><p className="muted">{kitchen ? "Every good thing starts here." : "Make every table feel at home."}</p></div><span className="live-tag"><i /> LIVE ORDERS</span></div>
+      {error && <ErrorBanner message={error} />}{actionError && <ErrorBanner message={actionError} />}
+      <div className="board-filters">{["Active", ...(kitchen ? ["ready", "cancelled"] : []), "All"].map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "Active" ? "Active" : item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{filtered.length} {filtered.length === 1 ? "order" : "orders"}</span></div>
+      {filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
+        <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
+        <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {order.tableId}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
+        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span><b>{item.quantity}×</b> {item.name}</span><span>{money(item.price * item.quantity)}</span></div>)}</div>
+        {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
+        <div className="order-actions">
+          {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
+          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted")}><Check size={15} /> Accept order</button>}
+          {kitchen && order.status === "accepted" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "ready")}><Check size={15} /> Mark ready</button>}
+          {kitchen && ["sent_to_kitchen", "accepted"].includes(order.status) && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
+          {busyId === order.id && <span className="saving-indicator">Saving...</span>}
+        </div>
+      </article>)}</div> : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}
+      {cancelOrder && <div className="modal-scrim"><form className="modal-card" onSubmit={(event) => { event.preventDefault(); if (!remark.trim()) return; setStatus(cancelOrder, "cancelled", { remark: remark.trim() }); }}><button type="button" className="modal-close icon-button" onClick={() => setCancelOrder(null)} aria-label="Close"><X size={18} /></button><p className="eyebrow">ORDER · {cancelOrder.id.slice(-5).toUpperCase()}</p><h2>Let them know what happened.</h2><p className="muted">This note will be shared with the customer, waiter, and manager right away.</p><label>Kitchen remark<textarea autoFocus required maxLength={250} value={remark} onChange={(event) => setRemark(event.target.value)} placeholder="e.g. Sorry, we're out of oat milk today." /></label><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setCancelOrder(null)}>Keep order</button><button className="button button-danger" disabled={!remark.trim() || Boolean(busyId)}>Cancel order <X size={14} /></button></div></form></div>}
+    </div>
+  );
+}
+
+function OrderTable({ orders, compact = false }) {
+  if (!orders.length) return <div className="table-empty">No orders just yet. Your next lovely order will show up here.</div>;
+  return <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>TABLE</th><th>ITEMS</th><th>STATUS</th><th>AMOUNT</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>#{order.id.slice(-5).toUpperCase()}</strong><small>{dateLabel(order.createdAt)}</small></td><td>{order.tableId}</td><td>{(order.items || []).map((item) => `${item.quantity} × ${item.name}`).join(", ")}</td><td><span className={`order-status-pill status-${order.status}`}>{statusCopy[order.status]?.[0] || order.status}</span></td><td className="amount-cell">{money(order.total)}</td></tr>)}</tbody></table></div>;
+}
+
+function MenuManager({ items, error }) {
+  const blank = { name: "", category: "Coffee", price: "", description: "", available: true };
+  const [form, setForm] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [formError, setFormError] = useState("");
+  const [editing, setEditing] = useState("");
+  const [importing, setImporting] = useState(false);
+  const managerCategories = [...new Set([
+    ...categories.slice(1),
+    ...items.map((item) => item.category).filter(Boolean),
+    form.category,
+  ])];
+  const importPdfMenu = async () => {
+    setImporting(true);
+    setMessage("");
+    setFormError("");
+    try {
+      const snapshot = await getDocs(collection(db, "menu"));
+      const existing = new Set(snapshot.docs.map((entry) => {
+        const item = entry.data();
+        return `${item.category || ""}\u0000${(item.name || "").trim().toLowerCase()}`;
+      }));
+      const existingIds = new Set(snapshot.docs.map((entry) => entry.id));
+      const missing = cafeMenuItems
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => !existing.has(`${item.category}\u0000${item.name.toLowerCase()}`));
+      if (missing.length) {
+        const batch = writeBatch(db);
+        missing.forEach(({ item, index }) => {
+          const baseId = `pdf-${item.category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+          let itemId = baseId;
+          let suffix = 2;
+          while (existingIds.has(itemId)) itemId = `${baseId}-${suffix++}`;
+          existingIds.add(itemId);
+          batch.set(doc(db, "menu", itemId), {
+            ...item,
+            sortOrder: index,
+            available: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+        await batch.commit();
+      }
+      setMessage(missing.length
+        ? `Imported ${missing.length} menu items from the cafe menu. Existing items were left unchanged.`
+        : "The cafe menu is already on your menu.");
+    } catch (reason) {
+      setFormError(reason.message);
+    } finally {
+      setImporting(false);
+    }
+  };
+  const save = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    setFormError("");
+    const data = { ...form, name: form.name.trim(), price: Number(form.price), description: form.description.trim(), updatedAt: serverTimestamp() };
+    try {
+      if (editing) await updateDoc(doc(db, "menu", editing), data);
+      else await addDoc(collection(db, "menu"), { ...data, createdAt: serverTimestamp() });
+      setForm(blank);
+      setEditing("");
+      setMessage(editing ? "Menu item updated." : "New menu item added.");
+    } catch (reason) {
+      setFormError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const edit = (item) => {
+    setForm({ name: item.name, category: item.category || "Coffee", price: item.price, description: item.description || "", available: item.available !== false });
+    setEditing(item.id);
+    setMessage("");
+  };
+  const remove = async (item) => {
+    if (!window.confirm(`Remove ${item.name} from the menu?`)) return;
+    try {
+      await deleteDoc(doc(db, "menu", item.id));
+      setMessage(`${item.name} removed from the menu.`);
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  const toggleAvailable = async (item) => {
+    try {
+      await updateDoc(doc(db, "menu", item.id), { available: item.available === false, updatedAt: serverTimestamp() });
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  return (
+    <div className="manager-page">
+      <div className="workspace-heading"><div><p className="eyebrow">SOMETHING GOOD IS ALWAYS BAKING</p><h1>The menu.</h1><p className="muted">Keep your little menu fresh and up to date.</p></div><div className="menu-manager-actions"><button className="button button-outline" onClick={importPdfMenu} disabled={importing}>{importing ? "Importing..." : "Import cafe menu"} <Download size={14} /></button><span className="count-pill">{items.length} items</span></div></div>
+      {error && <ErrorBanner message={error} />}{(formError || message) && (formError ? <ErrorBanner message={formError} /> : <div className="notice-banner"><Check size={16} />{message}<button onClick={() => setMessage("")}><X size={14} /></button></div>)}
+      <div className="manager-two-col">
+        <form className="panel manager-form" onSubmit={save}><div className="panel-heading"><div><p className="eyebrow">{editing ? "MAKE A LITTLE CHANGE" : "SOMETHING NEW"}</p><h2>{editing ? "Edit item" : "Add a menu item"}</h2></div>{editing && <button type="button" className="text-button" onClick={() => { setEditing(""); setForm(blank); }}>Cancel</button>}</div>
+          <label>Item name<input required maxLength={80} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Honey oat latte" /></label>
+          <div className="form-row"><label>Category<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{managerCategories.map((entry) => <option key={entry}>{entry}</option>)}</select></label><label>Price (रु)<input required type="number" min="1" step="1" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} placeholder="450" /></label></div>
+          <label>A little description <span className="optional">(optional)</span><textarea maxLength={180} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="What makes it special?" /></label>
+          <label className="checkbox-row"><input type="checkbox" checked={form.available} onChange={(event) => setForm({ ...form, available: event.target.checked })} /> Available to order</label>
+          <button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : "Add to the menu"} <Plus size={15} /></button>
+        </form>
+        <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">ON THE MENU TODAY</p><h2>All the good stuff</h2></div></div>
+          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><CategoryIllustration category={item.category} /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function TeamManager({ profiles, currentUserId, error }) {
+  const [form, setForm] = useState({ name: "", email: "", role: "waiter", password: "" });
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [message, setMessage] = useState("");
+  const staff = profiles.filter((person) => person.role !== "manager" && person.id !== currentUserId);
+  const createStaff = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    setMessage("");
+    let provisioner;
+    try {
+      provisioner = initializeApp(firebaseConfig, `staff-provisioner-${Date.now()}`);
+      const { user: created } = await createUserWithEmailAndPassword(getAuth(provisioner), form.email.trim(), form.password);
+      try {
+        await setDoc(doc(db, "profiles", created.uid), {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          role: form.role,
+          active: true,
+          createdAt: serverTimestamp(),
+        });
+      } catch (reason) {
+        try {
+          await deleteUser(created);
+        } catch (cleanupError) {
+          throw new Error(`${reason.message} Firebase account cleanup failed: ${cleanupError.message}`);
+        }
+        throw reason;
+      }
+      setMessage(`${form.name.trim()} added as ${form.role}.`);
+      setForm({ name: "", email: "", role: "waiter", password: "" });
+    } catch (reason) {
+      setFormError(reason.message);
+    } finally {
+      if (provisioner) {
+        try {
+          await deleteApp(provisioner);
+        } catch (reason) {
+          setFormError((current) => current || reason.message);
+        }
+      }
+      setBusy(false);
+    }
+  };
+  const toggleActive = async (person) => {
+    try {
+      await updateDoc(doc(db, "profiles", person.id), { active: person.active === false, updatedAt: serverTimestamp() });
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  const remove = async (person) => {
+    if (!window.confirm(`Remove ${person.name}'s cafe access? Their Firebase sign-in account will remain but won't have staff permissions.`)) return;
+    try {
+      await deleteDoc(doc(db, "profiles", person.id));
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  return (
+    <div className="manager-page"><div className="workspace-heading"><div><p className="eyebrow">GOOD PEOPLE MAKE GOOD COFFEE</p><h1>Your people.</h1><p className="muted">Create accounts and look after your cafe team.</p></div><span className="count-pill">{staff.filter((person) => person.active).length} active</span></div>
+      {error && <ErrorBanner message={error} />}{formError && <ErrorBanner message={formError} />}{message && <div className="notice-banner"><Check size={16} />{message}<button onClick={() => setMessage("")}><X size={14} /></button></div>}
+      <div className="manager-two-col team-layout"><form className="panel manager-form" onSubmit={createStaff}><div className="panel-heading"><div><p className="eyebrow">A NEW FACE</p><h2>Add a team member</h2></div></div><label>Full name<input required maxLength={80} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Their name" /></label><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="name@example.com" /></label><label>Role<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option></select></label><label>Temporary password<input required type="password" minLength={6} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 6 characters" /></label><button className="button button-dark full-button" disabled={busy}>{busy ? "Creating account..." : "Create account"} <Users size={15} /></button><p className="form-hint">Share the temporary password privately. Staff can change it from Firebase Authentication.</p></form>
+        <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">YOUR TEAM</p><h2>People at the cafe</h2></div></div>{staff.length ? <div className="staff-list">{staff.map((person) => <article className={`staff-row ${person.active === false ? "staff-inactive" : ""}`} key={person.id}><span className="avatar">{(person.name || person.role).slice(0, 1).toUpperCase()}</span><div className="staff-info"><strong>{person.name}</strong><small>{person.email}</small></div><span className={`role-pill role-${person.role}`}>{person.role}</span><span className={`availability ${person.active === false ? "off" : ""}`}>{person.active === false ? "Inactive" : "Active"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => toggleActive(person)}>{person.active === false ? "Reactivate" : "Deactivate"}</button><button className="text-button danger-text" onClick={() => remove(person)}>Remove access</button></div></article>)}</div> : <div className="small-empty">Your team list is empty. Add your first teammate.</div>}</section>
+      </div>
+    </div>
+  );
+}
+
+function TablesManager({ tables, error }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [formError, setFormError] = useState("");
+  const [label, setLabel] = useState("");
+  const [origin, setOrigin] = useState(window.location.origin);
+  const tableRows = [...tables].sort((a, b) => Number(a.id.replace("Table", "")) - Number(b.id.replace("Table", "")));
+  const initializeTables = async () => {
+    setBusy(true);
+    setFormError("");
+    try {
+      const existing = new Set(tables.map((table) => table.id));
+      const missing = Array.from({ length: 10 }, (_, index) => `Table${index + 1}`)
+        .filter((id) => !existing.has(id));
+      await Promise.all(missing.map((id) => setDoc(doc(db, "tables", id), {
+        name: id,
+        active: true,
+        createdAt: serverTimestamp(),
+      })));
+      setMessage("Tables 1–10 are ready. Each has its own QR code.");
+    } catch (reason) {
+      setFormError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const addTable = async (event) => {
+    event.preventDefault();
+    const number = Number(label.replace(/^Table\s*/i, ""));
+    if (!Number.isInteger(number) || number < 1 || number > 10) {
+      setFormError("Choose a table number from 1 to 10.");
+      return;
+    }
+    try {
+      const id = `Table${number}`;
+      await setDoc(doc(db, "tables", id), { name: id, active: true, createdAt: serverTimestamp() }, { merge: true });
+      setMessage(`${id} is ready.`);
+      setLabel("");
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  const toggle = async (table) => {
+    try {
+      await updateDoc(doc(db, "tables", table.id), { active: table.active === false, updatedAt: serverTimestamp() });
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  const remove = async (table) => {
+    if (!window.confirm(`Remove ${table.name || table.id}? Its QR code will stop accepting orders.`)) return;
+    try {
+      await deleteDoc(doc(db, "tables", table.id));
+    } catch (reason) {
+      setFormError(reason.message);
+    }
+  };
+  return (
+    <div className="manager-page"><div className="workspace-heading"><div><p className="eyebrow">A SEAT AT THE TABLE</p><h1>Tables &amp; QR codes.</h1><p className="muted">Every table gets its own little front door to the menu.</p></div><span className="count-pill"><QrCode size={14} /> {tables.length} tables</span></div>
+      {error && <ErrorBanner message={error} />}{formError && <ErrorBanner message={formError} />}{message && <div className="notice-banner"><Check size={16} />{message}<button onClick={() => setMessage("")}><X size={14} /></button></div>}
+      <section className="panel tables-toolbar"><div><h2>Table setup</h2><p className="muted">Start with Table1 through Table10, or add an individual table.</p></div><div className="tables-toolbar-actions"><button className="button button-outline" onClick={initializeTables} disabled={busy}>{busy ? "Setting up..." : tables.length >= 10 ? "Set up missing tables" : "Set up 10 tables"} <QrCode size={15} /></button><button className="button button-outline" onClick={() => window.print()} disabled={!tableRows.length}><Download size={15} /> Print QR codes</button></div><form className="add-table-form" onSubmit={addTable}><input value={label} onChange={(event) => setLabel(event.target.value)} aria-label="Table number" placeholder="Table number (1–10)" /><button className="button button-dark">Add table <Plus size={14} /></button></form></section>
+      <div className="qr-origin"><label>Site address for printed QR codes <input type="url" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="https://your-cafe.example" /></label><span>Set this to your public website URL before printing.</span></div>
+      {tableRows.length ? <div className="table-qr-grid">{tableRows.map((table) => {
+        let qrValue = "";
+        try {
+          const url = new URL(window.location.pathname, origin || window.location.origin);
+          url.searchParams.set("table", table.id);
+          qrValue = url.toString();
+        } catch {
+          qrValue = "";
+        }
+        return <article key={table.id} className={`qr-card ${table.active === false ? "qr-inactive" : ""}`}><div className="qr-card-top"><span className="table-number">{table.name || table.id}</span><span className={`availability ${table.active === false ? "off" : ""}`}>{table.active === false ? "Inactive" : "Active"}</span></div><div className="qr-code-wrap">{qrValue ? <QRCodeSVG value={qrValue} size={124} level="M" includeMargin bgColor="#fffefa" fgColor="#30271f" /> : <span className="qr-error">Enter a valid website URL above to generate this code.</span>}</div><p>Scan for menu &amp; ordering</p><div className="qr-card-actions"><button className="text-button" onClick={() => toggle(table)}>{table.active === false ? "Activate" : "Deactivate"}</button><button className="text-button danger-text" onClick={() => remove(table)}>Remove</button></div></article>;
+      })}</div> : <div className="empty-state"><span className="empty-icon"><QrCode size={22} /></span><h3>Ten tables, ten little doorways.</h3><p>Set up Table1 through Table10 to create your individual QR codes.</p><button className="button button-dark" onClick={initializeTables} disabled={busy}>Set up my tables <ArrowRight size={15} /></button></div>}
+    </div>
+  );
+}
+
+function ErrorBanner({ message }) {
+  return <div className="error-banner"><CircleAlert size={16} /><span>{message}</span></div>;
+}

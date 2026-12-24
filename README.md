@@ -1,0 +1,30 @@
+# The Latte Art Books & Bakes
+
+A responsive React + Firebase cafe ordering and operations app for The Latte Art Books & Bakes, Damak-6, Jhapa, Koshi, Nepal.
+
+## Set up Firebase
+
+1. Create a Firebase project and register a web app.
+2. Enable **Authentication → Sign-in method → Email/Password** and **Anonymous**.
+3. Create a Cloud Firestore database.
+4. Copy `.env.example` to `.env.local` and copy each Firebase web app value into its matching `VITE_FIREBASE_*` entry. Use the `KEY=value` format shown in the example; do not paste the JavaScript SDK snippet. Restart `npm run dev` after changing the file.
+5. Use Node.js 24.12 or newer and run `npm install` in the project root.
+6. Install the Firebase CLI, sign in, and select your project with `firebase login` and `firebase use --add`.
+7. Build and deploy the site and security rules: `npm run build` then `firebase deploy --only hosting,firestore:rules`.
+8. In Firebase Authentication, create the first manager account. In Firestore, create `profiles/{manager-uid}` with `name`, `email`, `role: "manager"`, and `active: true`. This one-time bootstrap grants access to the manager workspace.
+9. Run `npm run dev` for local work. From the manager's Menu screen, choose **Import cafe menu** to add the PDF menu items and रु prices. Existing items are kept unchanged. The manager can also add menu items and staff, and initialize the ten cafe tables from the Tables screen.
+
+The app stays on Firebase's Spark (no-cost) plan: it does not process payments or use Cloud Functions. Orders and QR visits are written directly to Firestore in atomic batches, with security rules checking the active table and each menu item's current name, availability, and price. An order can contain up to 18 different items, with a maximum quantity of 20 per item. Deploying the site requires a public Hosting URL; set that URL on the manager Tables screen before printing QR codes.
+
+## Roles
+
+- **Customer:** browse available menu items, order from a table QR code, and follow order status and kitchen remarks.
+- **Waiter:** confirm incoming orders and send them to the kitchen.
+- **Kitchen:** accept queued orders, mark them ready, or cancel with a remark visible to the customer, waiter, and manager.
+- **Manager:** maintain menu items, staff profiles, and tables; view live order, sales, and visit analytics.
+
+Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
+
+## Data and analytics
+
+The manager dashboard summarizes orders, sales, visits, and customer spend from Firestore data and supports CSV export. It is an in-app operational analytics view, not a connected Microsoft Power BI tenant. A Power BI service integration requires the cafe's own Microsoft tenant, dataset, and credentials.

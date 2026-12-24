@@ -1,0 +1,136 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function customer() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function hasRole(role) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == role
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.active == true;
+    }
+
+    function staff() {
+      return hasRole('manager') || hasRole('waiter') || hasRole('kitchen');
+    }
+
+    function manager() {
+      return hasRole('manager');
+    }
+
+    function activeTable(tableId) {
+      let tablePath = /databases/$(database)/documents/tables/$(tableId);
+      return exists(tablePath) && get(tablePath).data.active == true;
+    }
+
+    function validOrderLine() {
+      let menuPath = /databases/$(database)/documents/menu/$(request.resource.data.itemId);
+      return request.resource.data.keys().hasAll(['itemId', 'name', 'price', 'quantity'])
+        && request.resource.data.keys().hasOnly(['itemId', 'name', 'price', 'quantity'])
+        && request.resource.data.itemId is string
+        && request.resource.data.name is string
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity >= 1
+        && request.resource.data.quantity <= 20
+        && request.resource.data.price is int
+        && get(menuPath).data.available != false
+        && request.resource.data.name == get(menuPath).data.name
+        && request.resource.data.price == get(menuPath).data.price;
+    }
+
+    match /menu/{itemId} {
+      allow read: if true;
+      allow write: if manager();
+    }
+
+    match /tables/{tableId} {
+      allow read: if true;
+      allow write: if manager();
+    }
+
+    match /profiles/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || manager());
+      allow create, update, delete: if manager();
+    }
+
+    match /orders/{orderId} {
+      allow read: if staff() || (signedIn() && resource.data.customerUid == request.auth.uid);
+      allow create: if customer()
+        && request.resource.data.keys().hasAll([
+          'customerUid', 'customerName', 'tableId', 'firstItemId',
+          'status', 'remark', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'customerUid', 'customerName', 'tableId', 'firstItemId',
+          'status', 'remark', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() <= 80
+        && request.resource.data.tableId is string
+        && request.resource.data.tableId.matches('^Table([1-9]|10)$')
+        && activeTable(request.resource.data.tableId)
+        && request.resource.data.firstItemId is string
+        && request.resource.data.status == 'pending_waiter'
+        && request.resource.data.remark == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(
+          /databases/$(database)/documents/orders/$(orderId)/items/$(request.resource.data.firstItemId)
+        );
+      allow delete: if false;
+      allow update: if manager()
+        || (hasRole('waiter')
+          && resource.data.status == 'pending_waiter'
+          && request.resource.data.status == 'sent_to_kitchen'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'updatedAt']))
+        || (hasRole('kitchen')
+          && resource.data.status in ['sent_to_kitchen', 'accepted']
+          && request.resource.data.status in ['accepted', 'ready', 'cancelled']
+          && ((request.resource.data.status == 'accepted'
+                && resource.data.status == 'sent_to_kitchen')
+            || (request.resource.data.status == 'ready'
+                && resource.data.status == 'accepted')
+            || request.resource.data.status == 'cancelled')
+          && (request.resource.data.status != 'cancelled'
+            || (request.resource.data.remark is string
+              && request.resource.data.remark.size() > 0
+              && request.resource.data.remark.size() <= 250))
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'remark', 'updatedAt']));
+
+      match /items/{itemId} {
+        allow read: if staff()
+          || (customer()
+            && get(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid);
+        allow create: if customer()
+          && !exists(/databases/$(database)/documents/orders/$(orderId))
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status == 'pending_waiter'
+          && validOrderLine();
+        allow update, delete: if false;
+      }
+    }
+
+    match /visits/{visitId} {
+      allow read: if manager();
+      allow create: if customer()
+        && request.resource.data.keys().hasAll(['customerUid', 'tableId', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['customerUid', 'tableId', 'createdAt'])
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.tableId is string
+        && request.resource.data.tableId.matches('^Table([1-9]|10)$')
+        && activeTable(request.resource.data.tableId)
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

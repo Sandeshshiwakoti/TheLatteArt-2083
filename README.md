@@ -18,7 +18,7 @@ The app stays on Firebase's Spark (no-cost) plan: it does not process payments o
 
 Menu cards use item-specific photos from the `public/menu-images/Menu images` collection where filenames match the cafe menu. They are cropped to focus on the dish and optimized as local WebP files below 250 KB each. Items without a matching source photo use the existing category photos. Watermarked stock images in the source folder are left untouched and unused.
 
-The customer menu uses the cafe's cropped official logo, hides staff sign-in on table QR pages, and provides a category dropdown with larger text and touch-friendly controls on mobile and desktop.
+The customer menu uses the cafe's cropped official logo, hides staff sign-in on table QR pages, and provides a category dropdown with larger text and touch-friendly controls on mobile and desktop. Table QR pages show the bundled menu immediately while Firebase checks the current menu and table; ordering is enabled once the live menu, active table, and customer sign-in are confirmed.
 
 ## Roles
 

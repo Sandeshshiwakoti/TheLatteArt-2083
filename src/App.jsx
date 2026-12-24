@@ -61,6 +61,12 @@ const currency = new Intl.NumberFormat("en-NP", {
 });
 const roles = ["manager", "waiter", "kitchen"];
 const categories = menuCategories;
+const previewMenuItems = cafeMenuItems.map((item, index) => ({
+  ...item,
+  id: `preview-${index}`,
+  sortOrder: index,
+  available: true,
+}));
 const money = (amount = 0) => `रु ${currency.format(Number(amount) || 0)}`;
 const dateLabel = (value) => {
   const date = value?.toDate ? value.toDate() : value ? new Date(value) : null;
@@ -74,18 +80,28 @@ const validTableId = /^Table([1-9]|10)$/.test(queryTable || "") ? queryTable : "
 function useCollection(path, enabled = true) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      setLoading(false);
+      return undefined;
+    }
+    setLoading(true);
     return onSnapshot(
       collection(db, path),
+      { includeMetadataChanges: true },
       (snapshot) => {
         setRows(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
         setError("");
+        if (!snapshot.metadata.fromCache) setLoading(false);
       },
-      (reason) => setError(reason.message),
+      (reason) => {
+        setError(reason.message);
+        setLoading(false);
+      },
     );
   }, [path, enabled]);
-  return [rows, error];
+  return [rows, error, loading];
 }
 
 function useOrderItems(orders) {
@@ -171,7 +187,8 @@ export default function App() {
   }, [user]);
 
   if (!firebaseReady) return <FirebaseSetup />;
-  if (!user && !profileLoading) {
+  const canRenderQrMenu = Boolean(validTableId && (!user || user.isAnonymous));
+  if (!user && !profileLoading && !validTableId) {
     return <AuthFailure error={profileError} onRetry={() => {
       setProfileError("");
       setProfileLoading(true);
@@ -181,7 +198,7 @@ export default function App() {
       });
     }} />;
   }
-  if (!user || profileLoading) {
+  if ((!user || profileLoading) && !canRenderQrMenu) {
     return (
       <div className="loading-screen">
         <div className="brand-mark"><Coffee size={22} /></div>
@@ -190,7 +207,7 @@ export default function App() {
     );
   }
   const staff = Boolean(profile?.active && roles.includes(profile.role));
-  const canShowStaff = !user.isAnonymous && staff;
+  const canShowStaff = Boolean(user && !user.isAnonymous && staff);
 
   const leaveStaff = async () => {
     await signOut(auth);
@@ -203,6 +220,7 @@ export default function App() {
       <header className="topbar">
         <button className="brand-lockup" onClick={() => { setLoginOpen(false); setStaffPage("Overview"); }} aria-label="Go to cafe menu">
           <img className="brand-logo" src="/menu-images/latte-logo.webp" alt="" />
+          <span className="brand-words"><strong>The Latte Art</strong><small>Books &amp; Bakes</small></span>
         </button>
         <div className="topbar-right">
           <span className="open-indicator"><i /> Serving Damak <span>·</span> Coffee &amp; good stories</span>
@@ -226,7 +244,7 @@ export default function App() {
           mobileNavOpen={mobileNavOpen}
           setMobileNavOpen={setMobileNavOpen}
         />
-      ) : !user.isAnonymous ? (
+      ) : user && !user.isAnonymous ? (
         <AccessNotice error={profileError} onBack={leaveStaff} onSignOut={leaveStaff} />
       ) : loginOpen ? (
         <StaffLogin
@@ -244,7 +262,7 @@ export default function App() {
           }}
         />
       ) : (
-        <CustomerMenu user={user} />
+        <CustomerMenu user={user} authError={!user && !profileLoading ? profileError : ""} />
       )}
       <footer className="site-footer">
         <span>Made for slow mornings &amp; good stories.</span>
@@ -352,9 +370,9 @@ function StaffLogin({ onBack, onLogin, error }) {
   );
 }
 
-function CustomerMenu({ user }) {
-  const [items, menuError] = useCollection("menu");
-  const [tables, tablesError] = useCollection("tables");
+function CustomerMenu({ user, authError = "" }) {
+  const [liveItems, menuError, menuLoading] = useCollection("menu");
+  const [tables, tablesError, tablesLoading] = useCollection("tables");
   const [orders, orderError] = useCustomerOrders(user);
   const [ordersWithItems, orderItemsError] = useOrderItems(orders);
   const [category, setCategory] = useState("All");
@@ -364,7 +382,10 @@ function CustomerMenu({ user }) {
   const [notice, setNotice] = useState("");
   const [checkoutError, setCheckoutError] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
+  const useMenuPreview = !liveItems.length && (menuLoading || Boolean(menuError));
+  const items = useMenuPreview ? previewMenuItems : liveItems;
   const table = tables.find((entry) => entry.id === validTableId && entry.active);
+  const canOrder = Boolean(user?.isAnonymous && table && !tablesLoading && !tablesError && !menuLoading && !menuError);
 
   useEffect(() => {
     if (!validTableId || !user?.isAnonymous) return;
@@ -445,7 +466,7 @@ function CustomerMenu({ user }) {
     }
   };
   return (
-    <main className="customer-page">
+    <main className={`customer-page ${validTableId ? "qr-customer-page" : ""}`}>
       <section className="hero">
         <div className="hero-copy">
           <p className="eyebrow"><span className="hero-eyebrow-dot" /> YOUR NEIGHBOURHOOD HIDEAWAY</p>
@@ -471,13 +492,21 @@ function CustomerMenu({ user }) {
           <p className="section-aside">Made fresh, poured with care.<br />All prices shown in रु.</p>
         </div>
         {validTableId && (
-          <div className={`table-banner ${table ? "" : "table-banner-warning"}`}>
+          <div className={`table-banner ${!tablesLoading && !tablesError && !table ? "table-banner-warning" : ""}`}>
             <span className="table-banner-icon"><QrCode size={17} /></span>
-            <span>{table ? <>You’re at <strong>{table.name || table.id}</strong> — order from your seat.</> : <>Table <strong>{validTableId}</strong> is unavailable. Please ask a team member.</>}</span>
-            <span className="table-banner-tag">{table ? "TABLE QR" : "PLEASE CHECK"}</span>
+            <span>{tablesLoading ? <>Checking <strong>{validTableId}</strong>…</> : tablesError ? <>We couldn’t confirm <strong>{validTableId}</strong>. Please ask a team member.</> : table ? <>You’re at <strong>{table.name || table.id}</strong> — order from your seat.</> : <>Table <strong>{validTableId}</strong> is unavailable. Please ask a team member.</>}</span>
+            <span className="table-banner-tag">{tablesLoading ? "CHECKING" : tablesError ? "CHECK" : table ? "TABLE QR" : "PLEASE CHECK"}</span>
           </div>
         )}
         {notice && <div className="notice-banner"><Check size={17} /><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={15} /></button></div>}
+        {authError && <ErrorBanner message={`Ordering sign-in is unavailable: ${authError}`} />}
+        {validTableId && (useMenuPreview || menuLoading || (!user && !authError)) && (
+          <div className="menu-sync-note" role="status">
+            {useMenuPreview || menuLoading
+              ? "Showing the menu while we check the latest prices and availability. Ordering will be ready when the live menu connects."
+              : "The menu is ready to browse while secure ordering connects."}
+          </div>
+        )}
         {menuError && <ErrorBanner message={`Couldn't load the menu: ${menuError}`} />}
         {tablesError && <ErrorBanner message={`Couldn't check table availability: ${tablesError}`} />}
         {orderError && <ErrorBanner message={`Couldn't load order updates: ${orderError}`} />}
@@ -495,7 +524,7 @@ function CustomerMenu({ user }) {
               {menuFilters.filter((entry) => entry !== "All").map((entry) => <option key={entry} value={entry}>{entry}</option>)}
             </select>
           </div>
-          {validTableId && table && <button className="cart-button" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /> Your order <span>{count}</span></button>}
+          {canOrder && <button className="cart-button" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /> Your order <span>{count}</span></button>}
         </div>
         {filteredItems.length ? (
           <div className="menu-grid">
@@ -505,7 +534,7 @@ function CustomerMenu({ user }) {
                 <div className="menu-card-body">
                   <div className="menu-item-heading"><div><span className="menu-item-category">{item.category || "Fresh today"}</span><h3>{item.name}</h3></div><div className="menu-item-price"><span>PRICE</span><strong>{money(item.price)}</strong></div></div>
                   {item.description && <p className="menu-item-description">{item.description}</p>}
-                  {validTableId && table && <button className="add-item-button" onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20 || (!cart[item.id] && Object.keys(cart).length >= 18)} aria-label={`Add ${item.name} to order`}><Plus size={16} /> Add to order</button>}
+                  {canOrder && <button className="add-item-button" onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20 || (!cart[item.id] && Object.keys(cart).length >= 18)} aria-label={`Add ${item.name} to order`}><Plus size={16} /> Add to order</button>}
                 </div>
               </article>
             ))}
@@ -770,6 +799,19 @@ function MenuManager({ items, error }) {
   const [formError, setFormError] = useState("");
   const [editing, setEditing] = useState("");
   const [importing, setImporting] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [sortBy, setSortBy] = useState("menu");
+  const visibleItems = items
+    .filter((item) => `${item.name} ${item.category || ""} ${item.description || ""}`.toLowerCase().includes(searchTerm.trim().toLowerCase()))
+    .sort((a, b) => {
+      const byName = (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" });
+      if (sortBy === "name-asc") return byName;
+      if (sortBy === "name-desc") return -byName;
+      if (sortBy === "category") return (a.category || "").localeCompare(b.category || "", undefined, { sensitivity: "base" }) || byName;
+      if (sortBy === "price-asc") return Number(a.price) - Number(b.price) || byName;
+      if (sortBy === "price-desc") return Number(b.price) - Number(a.price) || byName;
+      return (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER) || byName;
+    });
   const managerCategories = [...new Set([
     ...categories.slice(1),
     ...items.map((item) => item.category).filter(Boolean),
@@ -868,7 +910,18 @@ function MenuManager({ items, error }) {
           <button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : "Add to the menu"} <Plus size={15} /></button>
         </form>
         <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">ON THE MENU TODAY</p><h2>All the good stuff</h2></div></div>
-          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><img src={menuImageForItem(item)} alt="" loading="lazy" decoding="async" /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
+          <div className="menu-list-controls">
+            <label>Search items<input type="search" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Name, category or description" /></label>
+            <label>Sort by<select value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
+              <option value="menu">Menu order</option>
+              <option value="name-asc">Name (A–Z)</option>
+              <option value="name-desc">Name (Z–A)</option>
+              <option value="category">Category</option>
+              <option value="price-asc">Price (low to high)</option>
+              <option value="price-desc">Price (high to low)</option>
+            </select></label>
+          </div>
+          {items.length ? <><p className="menu-results-count">Showing {visibleItems.length} of {items.length} items</p>{visibleItems.length ? <div className="managed-items">{visibleItems.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><img src={menuImageForItem(item)} alt="" loading="lazy" decoding="async" /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">No menu items match that search. Try another name or category.</div>}</> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
         </section>
       </div>
     </div>

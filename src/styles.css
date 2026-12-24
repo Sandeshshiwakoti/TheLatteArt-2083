@@ -280,3 +280,32 @@ a { color: inherit; }
   .menu-item-heading h3 { font-size: 16px; }
   .menu-item-price strong { font-size: 13px; }
 }
+
+.brand-lockup { gap: 12px; }
+.brand-words strong { font-size: 21px; }
+.brand-words small { font-size: 11px; letter-spacing: 1.1px; }
+.menu-list-controls { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(170px, .9fr); gap: 12px; margin: 18px 0 8px; }
+.menu-list-controls label { display: grid; gap: 7px; color: #766f65; font-size: 13px; font-weight: 600; }
+.menu-list-controls input, .menu-list-controls select { width: 100%; min-width: 0; min-height: 46px; padding: 0 12px; border: 1px solid #e8e4dc; border-radius: 6px; background: #fffefa; color: #302a24; font-size: 15px; }
+.menu-results-count { margin: 0; color: #81796f; font-size: 13px; }
+.managed-item-info strong { font-size: 19px; }
+.managed-item-info > span { font-size: 12px; }
+.availability { font-size: 12px; }
+.managed-item-actions { gap: 10px; }
+.managed-item-actions .text-button, .manager-form .text-button { min-height: 40px; padding: 8px 10px; font-size: 14px; }
+.availability-toggle { min-height: 40px; padding: 8px 10px; font-size: 13px; }
+.menu-manager-actions .button { min-height: 44px; padding: 9px 13px; font-size: 14px; }
+
+@media (max-width: 700px) {
+  .brand-lockup { gap: 8px; }
+  .brand-logo { width: 82px; height: 58px; }
+  .brand-words strong { font-size: 17px; }
+  .brand-words small { font-size: 10px; letter-spacing: .8px; }
+  .menu-list-controls { grid-template-columns: 1fr; gap: 10px; }
+  .managed-item-info strong { font-size: 18px; }
+  .menu-manager-actions .button { padding: 8px 10px; font-size: 13px; }
+}
+
+.menu-sync-note { margin: 0 0 14px; padding: 11px 14px; border: 1px solid #dfe7dd; border-radius: 7px; background: #f1f5ef; color: #5c6e5c; font-size: 14px; line-height: 1.5; }
+.qr-customer-page .hero { display: none; }
+.qr-customer-page .menu-section { padding-top: 32px; }

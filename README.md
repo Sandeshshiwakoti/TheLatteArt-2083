@@ -24,12 +24,12 @@ The customer menu uses the cafe's cropped official logo, hides staff sign-in on 
 
 - **Customer:** browse available menu items, order from a table QR code, and follow order status and kitchen remarks.
 - **Waiter:** confirm incoming orders and send them to the kitchen.
-- **Kitchen:** accept queued orders, mark them ready, or cancel with a remark visible to the customer, waiter, and manager.
+- **Kitchen:** accept queued orders, mark them ready, or cancel with a remark visible to the customer, waiter, and manager. An accepted order can be cancelled for up to two minutes after acceptance; Firestore rules enforce this limit.
 - **Manager:** maintain menu items, staff profiles, and tables; view live order, sales, and visit analytics.
 
 Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
 
-Waiter and kitchen pages include an **Enable sound & notifications** control. Staff must enable it at the start of each staff session and grant browser notification permission; live alerts work while the app is open and connected. Background push delivery while the app is closed requires a trusted server sender, which is not included in the Spark-only setup.
+Waiter and kitchen pages include an **Enable sound & notifications** control. Staff must enable it at the start of each staff session and grant browser notification permission; live alerts work while the app is open and connected. Background push delivery while the app is closed requires a trusted server sender, which is not included in the Spark-only setup. Customer checkout also plays a short confirmation sound.
 
 ## Data and analytics
 

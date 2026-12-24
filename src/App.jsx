@@ -100,12 +100,12 @@ async function playAlertTone(kind) {
     oscillator.frequency.value = frequency;
     oscillator.type = "sine";
     volume.gain.setValueAtTime(0.0001, start);
-    volume.gain.exponentialRampToValueAtTime(0.12, start + 0.02);
-    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
+    volume.gain.exponentialRampToValueAtTime(0.26, start + 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.32);
     oscillator.connect(volume);
     volume.connect(alertAudioContext.destination);
     oscillator.start(start);
-    oscillator.stop(start + 0.25);
+    oscillator.stop(start + 0.33);
   });
 }
 
@@ -490,7 +490,13 @@ function CustomerMenu({ user, authError = "" }) {
     event.preventDefault();
     setSending(true);
     setCheckoutError("");
+    let soundError = "";
     try {
+      try {
+        await playAlertTone("itemAdded");
+      } catch (reason) {
+        soundError = ` Checkout sound unavailable: ${reason.message}`;
+      }
       const orderRef = doc(collection(db, "orders"));
       const firstItemRef = doc(collection(db, "orders", orderRef.id, "items"));
       const batch = writeBatch(db);
@@ -518,7 +524,7 @@ function CustomerMenu({ user, authError = "" }) {
       await batch.commit();
       setCart({});
       setName("");
-      setNotice("Order sent to your waiter. We’ll keep you posted right here.");
+      setNotice(`Order sent to your waiter. We’ll keep you posted right here.${soundError}`);
       setCartOpen(false);
     } catch (reason) {
       setCheckoutError(reason.message);
@@ -775,6 +781,9 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
     if (!alertsEnabled) return;
     playAlertTone(alert.sound).catch((reason) => setAlertSetupError(`Sound alert failed: ${reason.message}`));
     if (alert.speech) speakMessage(alert.speech);
+    if (event === "ready" && typeof navigator.vibrate === "function") {
+      navigator.vibrate([180, 90, 180, 90, 320]);
+    }
     if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
       try {
         const notification = new window.Notification(alert.title, {
@@ -933,7 +942,14 @@ function OrderBoard({ role, orders, error }) {
   const [cancelOrder, setCancelOrder] = useState(null);
   const [remark, setRemark] = useState("");
   const [actionError, setActionError] = useState("");
+  const [clock, setClock] = useState(Date.now());
   const kitchen = role === "kitchen";
+  const hasAcceptedOrders = kitchen && orders.some((order) => order.status === "accepted");
+  useEffect(() => {
+    if (!hasAcceptedOrders) return undefined;
+    const timerId = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timerId);
+  }, [hasAcceptedOrders]);
   const statusList = kitchen
     ? ["sent_to_kitchen", "accepted", "ready", "cancelled"]
     : ["pending_waiter", "sent_to_kitchen", "accepted", "ready", "cancelled"];
@@ -961,13 +977,14 @@ function OrderBoard({ role, orders, error }) {
       {filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
         <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
         <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
-        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span><b>{item.quantity} ×</b> {item.name}</span><span>{money(item.price * item.quantity)}</span></div>)}</div>
+        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong></div>)}</div>
         {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
         <div className="order-actions">
           {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
-          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted")}><Check size={15} /> Accept order</button>}
+          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted", { acceptedAt: serverTimestamp() })}><Check size={15} /> Accept order</button>}
           {kitchen && order.status === "accepted" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "ready")}><Check size={15} /> Mark ready</button>}
-          {kitchen && ["sent_to_kitchen", "accepted"].includes(order.status) && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
+          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
+          {kitchen && order.status === "accepted" && timestamp(order.acceptedAt || order.updatedAt) + 120000 > clock && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Cancel · {Math.ceil((timestamp(order.acceptedAt || order.updatedAt) + 120000 - clock) / 1000)}s left <X size={14} /></button>}
           {busyId === order.id && <span className="saving-indicator">Saving...</span>}
         </div>
       </article>)}</div> : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}

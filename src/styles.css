@@ -322,6 +322,8 @@ a { color: inherit; }
 .order-card-items div > span:first-child { flex: 1; }
 .order-card-items div > span:last-child { white-space: nowrap; }
 .order-card-items b { font-size: 16px; }
+.order-line-rate { color: #777064; font-size: 13px; white-space: nowrap; }
+.order-line-total { color: #304f36; font-size: 16px; white-space: nowrap; }
 .order-actions { gap: 10px; margin-top: 15px; }
 .order-actions .button { min-height: 46px; padding: 10px 14px; font-size: 14px; }
 .kitchen-remark { font-size: 15px; line-height: 1.5; }
@@ -358,13 +360,40 @@ a { color: inherit; }
 }
 
 @media (max-width: 700px) {
-  .order-card-meta strong { font-size: 22px; }
-  .order-card-meta > span { font-size: 14px; }
-  .order-card-items div { font-size: 16px; }
-  .order-actions .button { min-height: 48px; font-size: 15px; }
-  .board-filters .category-tab { padding: 9px 12px; font-size: 14px; }
+  .board-page .workspace-heading h1 { font-size: 34px; }
+  .board-page .workspace-heading .muted { max-width: 100%; font-size: 16px; }
+  .board-page .workspace-heading .eyebrow { font-size: 13px; }
+  .board-page .workspace-heading > .live-tag { padding: 9px 12px; font-size: 11px; }
+  .board-filters { gap: 5px; padding: 8px; }
+  .board-filters .category-tab { min-height: 46px; padding: 10px 14px; font-size: 16px; }
+  .board-count { font-size: 15px; }
+  .order-card { padding: 19px; border-radius: 9px; }
+  .order-number { font-size: 14px; }
+  .order-time { font-size: 15px; }
+  .order-card .order-status-pill { padding: 8px 11px; font-size: 14px; }
+  .order-card-meta { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 9px 12px; margin: 18px 0 15px; }
+  .order-card-meta strong { grid-column: 1 / -1; justify-content: center; min-height: 58px; padding: 10px 14px; border: 1px solid #d5e1d1; border-radius: 8px; background: #edf4ea; color: #2f5738; font-size: 26px; }
+  .order-card-meta strong svg { width: 23px; height: 23px; }
+  .order-card-meta > span { font-size: 16px; }
+  .order-card-meta > b { font-size: 19px; }
+  .order-card-items { padding: 8px 0; }
+  .order-card-items div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; padding: 11px 0; font-size: 18px; line-height: 1.4; }
+  .order-card-items b { font-size: 19px; }
+  .order-line-name { grid-column: 1 / -1; color: #302a24; font-weight: 600; }
+  .order-line-rate { color: #615a50; font-size: 15px; }
+  .order-line-total { color: #304f36; font-size: 17px; }
+  .order-card .kitchen-remark { font-size: 17px; }
+  .order-actions .button { flex: 1 1 100%; min-height: 54px; justify-content: center; font-size: 17px; }
+  .staff-alert-controls { align-items: stretch; padding: 14px; }
+  .staff-alert-button { width: 100%; min-height: 52px; font-size: 16px; }
+  .staff-alert-controls > span { font-size: 14px; }
   .staff-alert-toast { top: 92px; }
   .item-added-toast { padding: 23px 26px; }
+  .qr-customer-page .table-banner { padding: 15px; font-size: 16px; }
+  .qr-customer-page .table-banner strong { font-size: 19px; }
+  .qr-customer-page .menu-item-heading h3 { font-size: 18px; }
+  .qr-customer-page .menu-item-price strong { font-size: 16px; }
+  .qr-customer-page .menu-item-price span { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

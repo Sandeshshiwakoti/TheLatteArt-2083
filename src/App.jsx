@@ -209,6 +209,7 @@ function useOrderItems(orders) {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [staffPromptDeadline, setStaffPromptDeadline] = useState(0);
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState("");
@@ -274,6 +275,7 @@ export default function App() {
     if (!firebaseReady) return undefined;
     return onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
+      setStaffPromptDeadline(currentUser && !currentUser.isAnonymous ? Date.now() + 30000 : 0);
       if (!currentUser) {
         try {
           await signInAnonymously(auth);
@@ -359,6 +361,7 @@ export default function App() {
         <StaffWorkspace
           user={user}
           profile={profile}
+          alertPromptDeadline={staffPromptDeadline}
           page={staffPage}
           setPage={setStaffPage}
           mobileNavOpen={mobileNavOpen}
@@ -779,6 +782,7 @@ function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, on
 function StaffWorkspace({
   user,
   profile,
+  alertPromptDeadline,
   page,
   setPage,
   mobileNavOpen,
@@ -797,6 +801,7 @@ function StaffWorkspace({
   const [profiles, profilesError] = useCollection("profiles", role === "manager");
   const [visits, visitsError] = useCollection("visits", role === "manager");
   const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [showAlertControls, setShowAlertControls] = useState(false);
   const [alertSetupError, setAlertSetupError] = useState("");
   const [staffAlert, setStaffAlert] = useState(null);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
@@ -804,6 +809,13 @@ function StaffWorkspace({
   const orderSnapshotInitialized = useRef(false);
   const staffAlertTimer = useRef(null);
   const staffAlertSequence = useRef(0);
+  useEffect(() => {
+    const remaining = alertPromptDeadline - Date.now();
+    setShowAlertControls(remaining > 0);
+    if (remaining <= 0) return undefined;
+    const timerId = window.setTimeout(() => setShowAlertControls(false), remaining);
+    return () => window.clearTimeout(timerId);
+  }, [alertPromptDeadline]);
   const pages = role === "manager"
     ? ["Overview", "Orders", "Menu", "Team", "Tables"]
     : role === "waiter" ? ["Orders"] : ["Kitchen"];
@@ -959,7 +971,7 @@ function StaffWorkspace({
           <button className="icon-button" onClick={() => setMobileNavOpen(!mobileNavOpen)} aria-label="Toggle navigation"><MenuIcon size={20} /></button>
           <strong>{activePage}</strong><span className="role-pill">{role}</span>
         </div>
-        <section className="staff-alert-controls" aria-label="App installation and notifications">
+        {showAlertControls && <section className="staff-alert-controls" aria-label="App installation and notifications">
           <div className="staff-alert-copy">
             <strong>Alerts on this device</strong>
             <span>Enable this on every manager, waiter, and kitchen device.</span>
@@ -994,7 +1006,7 @@ function StaffWorkspace({
           {installError && <p role="alert">{installError}</p>}
           {serviceWorkerError && <p role="alert">{serviceWorkerError}</p>}
           {alertSetupError && <p role="alert">{alertSetupError}</p>}
-        </section>
+        </section>}
         {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
         {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} />}
         {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}
@@ -1117,7 +1129,7 @@ function OrderBoard({ role, orders, error }) {
         {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
         <div className="order-actions">
           {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
-          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted", { acceptedAt: serverTimestamp() })}><Check size={15} /> Accept order</button>}
+          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted")}><Check size={15} /> Accept order</button>}
           {kitchen && order.status === "accepted" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "ready")}><Check size={15} /> Mark ready</button>}
           {kitchen && order.status === "sent_to_kitchen" && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
           {kitchen && order.status === "accepted" && timestamp(order.acceptedAt || order.updatedAt) + 120000 > clock && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Cancel · {Math.ceil((timestamp(order.acceptedAt || order.updatedAt) + 120000 - clock) / 1000)}s left <X size={14} /></button>}

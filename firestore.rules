@@ -102,9 +102,9 @@ service cloud.firestore {
           && (
             (resource.data.status == 'sent_to_kitchen'
               && request.resource.data.status == 'accepted'
-              && request.resource.data.acceptedAt == request.time
+              && request.resource.data.updatedAt == request.time
               && request.resource.data.diff(resource.data).affectedKeys()
-                .hasOnly(['status', 'acceptedAt', 'updatedAt']))
+                .hasOnly(['status', 'updatedAt']))
             || (resource.data.status == 'accepted'
               && request.resource.data.status == 'ready'
               && request.resource.data.diff(resource.data).affectedKeys()

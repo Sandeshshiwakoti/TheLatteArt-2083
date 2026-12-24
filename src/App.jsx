@@ -54,6 +54,7 @@ import {
 } from "lucide-react";
 import { auth, db, firebaseConfig, firebaseReady } from "./firebase";
 import { cafeMenuItems, menuCategories } from "./menuCatalog";
+import { menuImageForCategory } from "./menuImages";
 
 const currency = new Intl.NumberFormat("en-NP", {
   maximumFractionDigits: 0,
@@ -492,7 +493,7 @@ function CustomerMenu({ user }) {
           <div className="menu-grid">
             {filteredItems.map((item, index) => (
               <article className="menu-card" key={item.id}>
-                <div className={`menu-card-art art-tone-${index % 4}`}><CategoryIllustration category={item.category} /></div>
+                <div className="menu-card-art"><img src={menuImageForCategory(item.category)} alt={`${item.category || "Cafe"} menu`} loading="lazy" decoding="async" /></div>
                 <div className="menu-card-body">
                   <div className="menu-item-heading"><div><span className="menu-item-category">{item.category || "Fresh today"}</span><h3>{item.name}</h3></div><div className="menu-item-price"><span>PRICE</span><strong>{money(item.price)}</strong></div></div>
                   {item.description && <p className="menu-item-description">{item.description}</p>}
@@ -542,13 +543,6 @@ function useCustomerOrders(user) {
 
 function timestamp(value) {
   return value?.toMillis ? value.toMillis() : value ? new Date(value).valueOf() : 0;
-}
-
-function CategoryIllustration({ category }) {
-  if (category === "Coffee") return <div className="product-coffee"><span className="steam" /><span className="steam steam-two" /><div className="mini-cup"><i>✳</i></div></div>;
-  if (category === "Tea") return <div className="product-tea"><div className="tea-cup"><i /></div><span className="tea-leaf" /></div>;
-  if (category === "Books") return <div className="product-books"><i /><i /><i /></div>;
-  return <div className="product-bake"><span className="bake-top" /><span className="bake-base" /><i /></div>;
 }
 
 const statusCopy = {
@@ -866,7 +860,7 @@ function MenuManager({ items, error }) {
           <button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : editing ? "Save changes" : "Add to the menu"} <Plus size={15} /></button>
         </form>
         <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">ON THE MENU TODAY</p><h2>All the good stuff</h2></div></div>
-          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><CategoryIllustration category={item.category} /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
+          {items.length ? <div className="managed-items">{items.map((item) => <article className={`managed-item ${item.available === false ? "item-unavailable" : ""}`} key={item.id}><span className="managed-item-icon"><img src={menuImageForCategory(item.category)} alt="" loading="lazy" decoding="async" /></span><div className="managed-item-info"><strong>{item.name}</strong><span>{item.category} <i /> {money(item.price)}</span></div><span className={`availability ${item.available === false ? "off" : ""}`}>{item.available === false ? "Sold out" : "Available"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => edit(item)}>Edit</button><button className="text-button danger-text" onClick={() => remove(item)} aria-label={`Remove ${item.name}`}>Remove</button></div><button className="availability-toggle" onClick={() => toggleAvailable(item)}>{item.available === false ? "Make available" : "Mark sold out"}</button></article>)}</div> : <div className="small-empty">Your menu is a blank page. Add that first favourite.</div>}
         </section>
       </div>
     </div>

@@ -29,6 +29,8 @@ The customer menu uses the cafe's cropped official logo, hides staff sign-in on 
 
 Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
 
+Waiter and kitchen pages include an **Enable sound & notifications** control. Staff must enable it at the start of each staff session and grant browser notification permission; live alerts work while the app is open and connected. Background push delivery while the app is closed requires a trusted server sender, which is not included in the Spark-only setup.
+
 ## Data and analytics
 
 The manager dashboard summarizes orders, sales, visits, and customer spend from Firestore data and supports CSV export. It is an in-app operational analytics view, not a connected Microsoft Power BI tenant. A Power BI service integration requires the cafe's own Microsoft tenant, dataset, and credentials.

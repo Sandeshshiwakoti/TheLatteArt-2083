@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   addDoc,
   collection,
@@ -31,6 +31,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   BookOpen,
+  Bell,
+  BellRing,
   Check,
   ChefHat,
   ChevronDown,
@@ -68,6 +70,7 @@ const previewMenuItems = cafeMenuItems.map((item, index) => ({
   available: true,
 }));
 const money = (amount = 0) => `रु ${currency.format(Number(amount) || 0)}`;
+const tableLabel = (value) => String(value || "Unknown table").replace(/^Table(\d+)$/i, "Table $1");
 const dateLabel = (value) => {
   const date = value?.toDate ? value.toDate() : value ? new Date(value) : null;
   return date && !Number.isNaN(date.valueOf())
@@ -76,6 +79,49 @@ const dateLabel = (value) => {
 };
 const queryTable = new URLSearchParams(window.location.search).get("table");
 const validTableId = /^Table([1-9]|10)$/.test(queryTable || "") ? queryTable : "";
+let alertAudioContext;
+
+async function playAlertTone(kind) {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) throw new Error("This browser does not support sound alerts.");
+  if (!alertAudioContext) alertAudioContext = new AudioContextConstructor();
+  if (alertAudioContext.state !== "running") await alertAudioContext.resume();
+  const tones = {
+    enabled: [[880, 0], [1047, 0.12]],
+    itemAdded: [[784, 0], [988, 0.1]],
+    newOrder: [[659, 0], [880, 0.12], [1047, 0.24]],
+    ready: [[523, 0], [659, 0.15], [784, 0.3], [1047, 0.45]],
+  };
+  const now = alertAudioContext.currentTime;
+  (tones[kind] || tones.newOrder).forEach(([frequency, delay]) => {
+    const oscillator = alertAudioContext.createOscillator();
+    const volume = alertAudioContext.createGain();
+    const start = now + delay;
+    oscillator.frequency.value = frequency;
+    oscillator.type = "sine";
+    volume.gain.setValueAtTime(0.0001, start);
+    volume.gain.exponentialRampToValueAtTime(0.12, start + 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
+    oscillator.connect(volume);
+    volume.connect(alertAudioContext.destination);
+    oscillator.start(start);
+    oscillator.stop(start + 0.25);
+  });
+}
+
+function speakMessage(message) {
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new window.SpeechSynthesisUtterance(message);
+    utterance.lang = "en-US";
+    utterance.rate = 1;
+    window.speechSynthesis.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function useCollection(path, enabled = true) {
   const [rows, setRows] = useState([]);
@@ -382,6 +428,9 @@ function CustomerMenu({ user, authError = "" }) {
   const [notice, setNotice] = useState("");
   const [checkoutError, setCheckoutError] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
+  const [addedItemFeedback, setAddedItemFeedback] = useState(null);
+  const feedbackTimer = useRef(null);
+  const feedbackSequence = useRef(0);
   const useMenuPreview = !liveItems.length && (menuLoading || Boolean(menuError));
   const items = useMenuPreview ? previewMenuItems : liveItems;
   const table = tables.find((entry) => entry.id === validTableId && entry.active);
@@ -425,6 +474,18 @@ function CustomerMenu({ user, authError = "" }) {
     else next[id] = quantity;
     return next;
   });
+  const addItem = (item) => {
+    adjust(item.id, 1);
+    setAddedItemFeedback({ id: ++feedbackSequence.current, name: item.name });
+    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = window.setTimeout(() => setAddedItemFeedback(null), 1900);
+    if (!speakMessage("Item Added")) {
+      playAlertTone("itemAdded").catch((reason) => setNotice(`Sound unavailable: ${reason.message}`));
+    }
+  };
+  useEffect(() => () => {
+    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+  }, []);
   const submitOrder = async (event) => {
     event.preventDefault();
     setSending(true);
@@ -467,6 +528,13 @@ function CustomerMenu({ user, authError = "" }) {
   };
   return (
     <main className={`customer-page ${validTableId ? "qr-customer-page" : ""}`}>
+      {addedItemFeedback && (
+        <div key={addedItemFeedback.id} className="item-added-toast" role="status" aria-live="polite">
+          <Check size={34} />
+          <strong>Item Added</strong>
+          <span>{addedItemFeedback.name}</span>
+        </div>
+      )}
       <section className="hero">
         <div className="hero-copy">
           <p className="eyebrow"><span className="hero-eyebrow-dot" /> YOUR NEIGHBOURHOOD HIDEAWAY</p>
@@ -494,7 +562,7 @@ function CustomerMenu({ user, authError = "" }) {
         {validTableId && (
           <div className={`table-banner ${!tablesLoading && !tablesError && !table ? "table-banner-warning" : ""}`}>
             <span className="table-banner-icon"><QrCode size={17} /></span>
-            <span>{tablesLoading ? <>Checking <strong>{validTableId}</strong>…</> : tablesError ? <>We couldn’t confirm <strong>{validTableId}</strong>. Please ask a team member.</> : table ? <>You’re at <strong>{table.name || table.id}</strong> — order from your seat.</> : <>Table <strong>{validTableId}</strong> is unavailable. Please ask a team member.</>}</span>
+            <span>{tablesLoading ? <>Checking <strong>{tableLabel(validTableId)}</strong>…</> : tablesError ? <>We couldn’t confirm <strong>{tableLabel(validTableId)}</strong>. Please ask a team member.</> : table ? <>You’re at <strong>{tableLabel(table.name || table.id)}</strong> — order from your seat.</> : <>Table <strong>{tableLabel(validTableId)}</strong> is unavailable. Please ask a team member.</>}</span>
             <span className="table-banner-tag">{tablesLoading ? "CHECKING" : tablesError ? "CHECK" : table ? "TABLE QR" : "PLEASE CHECK"}</span>
           </div>
         )}
@@ -534,7 +602,7 @@ function CustomerMenu({ user, authError = "" }) {
                 <div className="menu-card-body">
                   <div className="menu-item-heading"><div><span className="menu-item-category">{item.category || "Fresh today"}</span><h3>{item.name}</h3></div><div className="menu-item-price"><span>PRICE</span><strong>{money(item.price)}</strong></div></div>
                   {item.description && <p className="menu-item-description">{item.description}</p>}
-                  {canOrder && <button className="add-item-button" onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20 || (!cart[item.id] && Object.keys(cart).length >= 18)} aria-label={`Add ${item.name} to order`}><Plus size={16} /> Add to order</button>}
+                  {canOrder && <button className="add-item-button" onClick={() => addItem(item)} disabled={cart[item.id] >= 20 || (!cart[item.id] && Object.keys(cart).length >= 18)} aria-label={`Add ${item.name} to order`}><Plus size={16} /> Add to order</button>}
                 </div>
               </article>
             ))}
@@ -605,7 +673,7 @@ function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, on
   return (
     <div className="drawer-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <aside className="cart-drawer" aria-label="Your order">
-        <div className="drawer-header"><div><p className="eyebrow">YOUR LITTLE ORDER</p><h2>Your bag <span>{tableId}</span></h2></div><button className="icon-button" onClick={onClose} aria-label="Close cart"><X size={19} /></button></div>
+        <div className="drawer-header"><div><p className="eyebrow">YOUR LITTLE ORDER</p><h2>Your bag <span>{tableLabel(tableId)}</span></h2></div><button className="icon-button" onClick={onClose} aria-label="Close cart"><X size={19} /></button></div>
         {!cartItems.length ? <div className="cart-empty"><ShoppingBag size={23} /><p>Your bag is taking a little breather.</p></div> : (
           <>
             <div className="cart-lines">{cartItems.map((item) => <div className="cart-line" key={item.id}><div><strong>{item.name}</strong><small>{money(item.price)} each</small></div><div className="quantity-control"><button onClick={() => adjust(item.id, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{cart[item.id]}</span><button onClick={() => adjust(item.id, 1)} disabled={cart[item.id] >= 20} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div><b>{money(item.price * cart[item.id])}</b></div>)}</div>
@@ -625,12 +693,19 @@ function CartDrawer({ cartItems, cart, total, name, setName, adjust, onClose, on
 
 function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobileNavOpen }) {
   const role = profile.role;
-  const [orders, ordersError] = useCollection("orders");
+  const [orders, ordersError, ordersLoading] = useCollection("orders");
   const [ordersWithItems, orderItemsError] = useOrderItems(orders);
   const [items, menuError] = useCollection("menu", role === "manager");
   const [tables, tablesError] = useCollection("tables", role === "manager");
   const [profiles, profilesError] = useCollection("profiles", role === "manager");
   const [visits, visitsError] = useCollection("visits", role === "manager");
+  const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [alertSetupError, setAlertSetupError] = useState("");
+  const [staffAlert, setStaffAlert] = useState(null);
+  const priorOrderStatuses = useRef(new Map());
+  const orderSnapshotInitialized = useRef(false);
+  const staffAlertTimer = useRef(null);
+  const staffAlertSequence = useRef(0);
   const pages = role === "manager"
     ? ["Overview", "Orders", "Menu", "Team", "Tables"]
     : role === "waiter" ? ["Orders"] : ["Kitchen"];
@@ -639,9 +714,114 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
     setPage(next);
     setMobileNavOpen(false);
   };
+  const enableAlerts = async () => {
+    setAlertSetupError("");
+    const soundRequest = playAlertTone("enabled");
+    let permissionRequest = Promise.resolve("unsupported");
+    let permissionError = "";
+    try {
+      if (typeof window.Notification !== "undefined"
+        && typeof window.Notification.requestPermission === "function") {
+        permissionRequest = window.Notification.permission === "default"
+          ? window.Notification.requestPermission()
+          : Promise.resolve(window.Notification.permission);
+      }
+    } catch (reason) {
+      permissionError = `Browser notification permission failed: ${reason.message}`;
+    }
+    let soundError = "";
+    let permission = "unsupported";
+    try {
+      await soundRequest;
+    } catch (reason) {
+      soundError = reason.message;
+    }
+    try {
+      permission = await permissionRequest;
+    } catch (reason) {
+      permissionError = `Browser notification permission failed: ${reason.message}`;
+    }
+    setAlertsEnabled(!soundError || permission === "granted");
+    const issues = [];
+    if (soundError) issues.push(`Sound unavailable: ${soundError}`);
+    if (permission === "denied") issues.push("Browser notifications are blocked; allow them in this site's browser settings.");
+    if (permissionError) issues.push(permissionError);
+    setAlertSetupError(issues.join(" "));
+  };
+  const alertStaff = (order, event) => {
+    const tableName = tableLabel(order.tableId);
+    const alert = event === "ready"
+      ? {
+          title: `${tableName} order ready`,
+          body: `The kitchen marked the order from ${tableName} ready.`,
+          sound: "ready",
+          speech: `${tableName}, order ready.`,
+        }
+      : role === "waiter"
+        ? {
+            title: "New customer order",
+            body: `A new order from ${tableName} is waiting for you.`,
+            sound: "newOrder",
+          }
+        : {
+            title: `New order for ${tableName}`,
+            body: `The waiter sent an order from ${tableName} to the kitchen.`,
+            sound: "newOrder",
+          };
+    const alertId = ++staffAlertSequence.current;
+    setStaffAlert({ id: alertId, ...alert });
+    if (staffAlertTimer.current) window.clearTimeout(staffAlertTimer.current);
+    staffAlertTimer.current = window.setTimeout(() => setStaffAlert(null), 6500);
+    if (!alertsEnabled) return;
+    playAlertTone(alert.sound).catch((reason) => setAlertSetupError(`Sound alert failed: ${reason.message}`));
+    if (alert.speech) speakMessage(alert.speech);
+    if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
+      try {
+        const notification = new window.Notification(alert.title, {
+          body: alert.body,
+          icon: "/menu-images/latte-logo.webp",
+          tag: `latte-${order.id}-${event}`,
+        });
+        notification.onclick = () => {
+          window.focus();
+          notification.close();
+        };
+      } catch (reason) {
+        setAlertSetupError(`Browser notification failed: ${reason.message}`);
+      }
+    }
+  };
+  useEffect(() => {
+    if (ordersLoading) return;
+    if (!orderSnapshotInitialized.current) {
+      priorOrderStatuses.current = new Map(orders.map((order) => [order.id, order.status]));
+      orderSnapshotInitialized.current = true;
+      return;
+    }
+    for (const order of orders) {
+      const previousStatus = priorOrderStatuses.current.get(order.id);
+      if (role === "waiter" && previousStatus === undefined && order.status === "pending_waiter") {
+        alertStaff(order, "new");
+      } else if (role === "kitchen" && previousStatus !== "sent_to_kitchen" && order.status === "sent_to_kitchen") {
+        alertStaff(order, "new");
+      } else if (role === "waiter" && previousStatus !== "ready" && order.status === "ready") {
+        alertStaff(order, "ready");
+      }
+      priorOrderStatuses.current.set(order.id, order.status);
+    }
+  }, [orders, ordersLoading, role, alertsEnabled]);
+  useEffect(() => () => {
+    if (staffAlertTimer.current) window.clearTimeout(staffAlertTimer.current);
+  }, []);
 
   return (
     <div className="workspace">
+      {staffAlert && (
+        <div key={staffAlert.id} className="staff-alert-toast" role="alert" aria-live="assertive">
+          <BellRing size={30} />
+          <span><strong>{staffAlert.title}</strong><small>{staffAlert.body}</small></span>
+        </div>
+      )}
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-label">YOUR WORKSPACE</div>
         <nav className="sidebar-nav">
@@ -660,6 +840,16 @@ function StaffWorkspace({ user, profile, page, setPage, mobileNavOpen, setMobile
           <button className="icon-button" onClick={() => setMobileNavOpen(!mobileNavOpen)} aria-label="Toggle navigation"><MenuIcon size={20} /></button>
           <strong>{activePage}</strong><span className="role-pill">{role}</span>
         </div>
+        {role !== "manager" && (
+          <div className="staff-alert-controls">
+            <button type="button" className="staff-alert-button" onClick={enableAlerts} disabled={alertsEnabled}>
+              {alertsEnabled ? <BellRing size={18} /> : <Bell size={18} />}
+              {alertsEnabled ? "Sound alerts enabled" : "Enable sound & notifications"}
+            </button>
+            <span>Keep this page open for live order alerts.</span>
+            {alertSetupError && <p role="alert">{alertSetupError}</p>}
+          </div>
+        )}
         {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
         {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} />}
         {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}
@@ -770,8 +960,8 @@ function OrderBoard({ role, orders, error }) {
       <div className="board-filters">{["Active", ...(kitchen ? ["ready", "cancelled"] : []), "All"].map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "Active" ? "Active" : item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{filtered.length} {filtered.length === 1 ? "order" : "orders"}</span></div>
       {filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
         <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
-        <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {order.tableId}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
-        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span><b>{item.quantity}×</b> {item.name}</span><span>{money(item.price * item.quantity)}</span></div>)}</div>
+        <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
+        <div className="order-card-items">{(order.items || []).map((item, index) => <div key={`${item.itemId}-${index}`}><span><b>{item.quantity} ×</b> {item.name}</span><span>{money(item.price * item.quantity)}</span></div>)}</div>
         {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
         <div className="order-actions">
           {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
@@ -788,7 +978,7 @@ function OrderBoard({ role, orders, error }) {
 
 function OrderTable({ orders, compact = false }) {
   if (!orders.length) return <div className="table-empty">No orders just yet. Your next lovely order will show up here.</div>;
-  return <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>TABLE</th><th>ITEMS</th><th>STATUS</th><th>AMOUNT</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>#{order.id.slice(-5).toUpperCase()}</strong><small>{dateLabel(order.createdAt)}</small></td><td>{order.tableId}</td><td>{(order.items || []).map((item) => `${item.quantity} × ${item.name}`).join(", ")}</td><td><span className={`order-status-pill status-${order.status}`}>{statusCopy[order.status]?.[0] || order.status}</span></td><td className="amount-cell">{money(order.total)}</td></tr>)}</tbody></table></div>;
+  return <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>TABLE</th><th>ITEMS</th><th>STATUS</th><th>AMOUNT</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>#{order.id.slice(-5).toUpperCase()}</strong><small>{dateLabel(order.createdAt)}</small></td><td>{tableLabel(order.tableId)}</td><td>{(order.items || []).map((item) => `${item.quantity} × ${item.name}`).join(", ")}</td><td><span className={`order-status-pill status-${order.status}`}>{statusCopy[order.status]?.[0] || order.status}</span></td><td className="amount-cell">{money(order.total)}</td></tr>)}</tbody></table></div>;
 }
 
 function MenuManager({ items, error }) {

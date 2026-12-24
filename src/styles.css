@@ -309,3 +309,64 @@ a { color: inherit; }
 .menu-sync-note { margin: 0 0 14px; padding: 11px 14px; border: 1px solid #dfe7dd; border-radius: 7px; background: #f1f5ef; color: #5c6e5c; font-size: 14px; line-height: 1.5; }
 .qr-customer-page .hero { display: none; }
 .qr-customer-page .menu-section { padding-top: 32px; }
+
+.order-number { font-size: 12px; }
+.order-time { font-size: 13px; }
+.order-card .order-status-pill { padding: 7px 10px; font-size: 12px; }
+.order-card-meta { gap: 12px; margin: 18px 0 14px; }
+.order-card-meta strong { gap: 8px; font-size: 22px; white-space: nowrap; }
+.order-card-meta strong svg { width: 20px; height: 20px; }
+.order-card-meta > span { min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; }
+.order-card-meta > b { font-size: 16px; white-space: nowrap; }
+.order-card-items div { align-items: flex-start; padding: 8px 0; font-size: 16px; line-height: 1.45; }
+.order-card-items div > span:first-child { flex: 1; }
+.order-card-items div > span:last-child { white-space: nowrap; }
+.order-card-items b { font-size: 16px; }
+.order-actions { gap: 10px; margin-top: 15px; }
+.order-actions .button { min-height: 46px; padding: 10px 14px; font-size: 14px; }
+.kitchen-remark { font-size: 15px; line-height: 1.5; }
+.modal-card label { font-size: 15px; }
+.modal-card textarea { min-height: 100px; font-size: 16px; }
+.modal-actions .button { min-height: 46px; padding: 10px 14px; font-size: 14px; }
+.board-filters .category-tab { min-height: 42px; padding: 9px 14px; font-size: 14px; }
+.board-count { font-size: 13px; }
+.workspace-mobile-head strong { font-size: 15px; }
+.workspace-mobile-head .role-pill { font-size: 11px; }
+.staff-alert-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 18px; padding: 13px 15px; border: 1px solid #dfe7dd; border-radius: 8px; background: #f5f7f2; }
+.staff-alert-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px; padding: 9px 14px; border: 1px solid #cbd9c8; border-radius: 6px; background: #e8f0e5; color: #36583d; font-size: 14px; font-weight: 700; cursor: pointer; }
+.staff-alert-button:disabled { cursor: default !important; opacity: 1; }
+.staff-alert-button:disabled svg { color: #3e7d4a; }
+.staff-alert-controls > span { color: #6f786b; font-size: 13px; }
+.staff-alert-controls > p { flex-basis: 100%; margin: 0; color: #9a443c; font-size: 14px; line-height: 1.45; }
+.item-added-toast, .staff-alert-toast { position: fixed; z-index: 1000; color: #fff; background: #2f7048; box-shadow: 0 18px 54px #182b1c42; pointer-events: none; }
+.item-added-toast { top: 50%; left: 50%; display: grid; justify-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 32px); padding: 25px 32px; border: 1px solid #a7d2ab; border-radius: 18px; text-align: center; transform: translate(-50%, -50%); animation: itemAddedPop 1.9s ease both; }
+.item-added-toast strong { font-size: 28px; line-height: 1.1; }
+.item-added-toast span { max-width: 100%; overflow-wrap: anywhere; font-size: 17px; }
+.staff-alert-toast { top: 108px; left: 50%; display: flex; align-items: center; gap: 14px; width: min(560px, calc(100vw - 28px)); padding: 16px 19px; border: 1px solid #a7d2ab; border-radius: 12px; transform: translateX(-50%); animation: staffAlertIn .35s ease-out both; }
+.staff-alert-toast > svg { flex: 0 0 auto; }
+.staff-alert-toast > span { display: grid; gap: 4px; }
+.staff-alert-toast strong { font-size: 19px; line-height: 1.2; }
+.staff-alert-toast small { font-size: 15px; line-height: 1.4; }
+@keyframes itemAddedPop {
+  0% { opacity: 0; transform: translate(-50%, -43%) scale(.88); }
+  14%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -56%) scale(.97); }
+}
+@keyframes staffAlertIn {
+  from { opacity: 0; transform: translate(-50%, -12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (max-width: 700px) {
+  .order-card-meta strong { font-size: 22px; }
+  .order-card-meta > span { font-size: 14px; }
+  .order-card-items div { font-size: 16px; }
+  .order-actions .button { min-height: 48px; font-size: 15px; }
+  .board-filters .category-tab { padding: 9px 12px; font-size: 14px; }
+  .staff-alert-toast { top: 92px; }
+  .item-added-toast { padding: 23px 26px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item-added-toast, .staff-alert-toast { animation-duration: .01ms; }
+}

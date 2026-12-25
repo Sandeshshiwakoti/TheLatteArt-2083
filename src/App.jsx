@@ -7,6 +7,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -64,6 +65,25 @@ const currency = new Intl.NumberFormat("en-NP", {
 });
 const roles = ["manager", "waiter", "kitchen"];
 const categories = menuCategories;
+const maxTableNumber = 30;
+const defaultTableIds = Array.from({ length: maxTableNumber }, (_, index) => `Table${index + 1}`);
+const kitchenSections = ["Kitchen", "Bar1", "Bar2"];
+const bar2Categories = new Set([
+  "smoothie",
+  "refresher",
+  "shake",
+  "mocktails",
+  "soft drink",
+  "lassi",
+  "bubble tea",
+  "espresso based coffee",
+  "blended ice coffee",
+  "fresh juice",
+]);
+const activeTableIds = (tables) => tables
+  .filter((table) => table.active !== false)
+  .map((table) => table.id)
+  .sort((a, b) => Number(a.replace("Table", "")) - Number(b.replace("Table", "")));
 const previewMenuItems = cafeMenuItems.map((item, index) => ({
   ...item,
   id: `preview-${index}`,
@@ -72,6 +92,14 @@ const previewMenuItems = cafeMenuItems.map((item, index) => ({
 }));
 const money = (amount = 0) => `रु ${currency.format(Number(amount) || 0)}`;
 const tableLabel = (value) => String(value || "Unknown table").replace(/^Table(\d+)$/i, "Table $1");
+const kitchenStationForItem = (item) => {
+  const category = item.category
+    || cafeMenuItems.find((menuItem) => menuItem.name === item.name)?.category
+    || "";
+  const normalizedCategory = category.toLowerCase();
+  if (normalizedCategory === "tea" || normalizedCategory === "hookah") return "Bar1";
+  return bar2Categories.has(normalizedCategory) ? "Bar2" : "Kitchen";
+};
 const dateLabel = (value) => {
   const date = value?.toDate ? value.toDate() : value ? new Date(value) : null;
   return date && !Number.isNaN(date.valueOf())
@@ -79,7 +107,7 @@ const dateLabel = (value) => {
     : "Just now";
 };
 const queryTable = new URLSearchParams(window.location.search).get("table");
-const validTableId = /^Table([1-9]|10)$/.test(queryTable || "") ? queryTable : "";
+const validTableId = /^Table([1-9]|1[0-9]|2[0-9]|30)$/.test(queryTable || "") ? queryTable : "";
 let alertAudioContext;
 
 async function playAlertTone(kind) {
@@ -144,18 +172,26 @@ async function displayStaffNotification(title, body, tag) {
   };
 }
 
-function useCollection(path, enabled = true) {
+function useCollection(path, enabled = true, filter = null) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const filterKey = filter ? JSON.stringify(filter) : "";
   useEffect(() => {
     if (!enabled) {
+      setRows([]);
+      setError("");
       setLoading(false);
       return undefined;
     }
     setLoading(true);
+    const source = collection(db, path);
+    const activeFilter = filterKey ? JSON.parse(filterKey) : null;
+    const target = activeFilter
+      ? query(source, where(activeFilter.field, activeFilter.operator || "==", activeFilter.value))
+      : source;
     return onSnapshot(
-      collection(db, path),
+      target,
       { includeMetadataChanges: true },
       (snapshot) => {
         setRows(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
@@ -167,8 +203,23 @@ function useCollection(path, enabled = true) {
         setLoading(false);
       },
     );
-  }, [path, enabled]);
+  }, [path, enabled, filterKey]);
   return [rows, error, loading];
+}
+
+function kitchenItemStatus(orderStatus, item) {
+  if (item.kitchenStatus) return item.kitchenStatus;
+  if (orderStatus === "ready") return "ready";
+  if (orderStatus === "accepted") return "accepted";
+  if (orderStatus === "sent_to_kitchen") return "sent_to_kitchen";
+  return "pending_waiter";
+}
+
+function orderProgressStatus(orderStatus, items) {
+  if (orderStatus !== "accepted" || !items.length) return orderStatus;
+  const readyCount = items.filter((item) => item.kitchenStatus === "ready").length;
+  if (readyCount === items.length) return "ready";
+  return readyCount ? "partially_ready" : orderStatus;
 }
 
 function useOrderItems(orders) {
@@ -207,9 +258,15 @@ function useOrderItems(orders) {
   const loading = orders.some((order) => !loadedOrderIds.includes(order.id));
   return [
     orders.map((order) => {
-      const items = itemsByOrder[order.id] || [];
+      const workflowStatus = order.status;
+      const items = (itemsByOrder[order.id] || []).map((item) => ({
+        ...item,
+        kitchenStatus: kitchenItemStatus(workflowStatus, item),
+      }));
       return {
         ...order,
+        workflowStatus,
+        status: orderProgressStatus(workflowStatus, items),
         items,
         total: items.reduce((sum, item) => sum + item.price * item.quantity, 0),
       };
@@ -621,12 +678,14 @@ function CustomerMenu({ user, authError = "" }) {
         const itemRef = index === 0
           ? firstItemRef
           : doc(collection(db, "orders", orderRef.id, "items"));
-        batch.set(itemRef, {
+        const orderItem = {
           itemId: item.id,
           name: item.name,
           price: Number(item.price),
           quantity: cart[item.id],
-        });
+        };
+        if (item.category) orderItem.category = item.category;
+        batch.set(itemRef, orderItem);
       });
       await batch.commit();
       setCart({});
@@ -767,19 +826,31 @@ const statusCopy = {
   pending_waiter: ["Waiting for your waiter", "waiting"],
   sent_to_kitchen: ["Sent to the kitchen", "working"],
   accepted: ["Being made with care", "working"],
+  partially_ready: ["Some items are ready", "ready"],
   ready: ["Ready for you", "ready"],
   cancelled: ["Order cancelled", "cancelled"],
 };
 
 function OrderUpdate({ order }) {
-  const delivered = order.status === "ready" && isOrderDelivered(order);
+  const delivered = isOrderDelivered(order);
   const [label, tone] = delivered
     ? ["Delivered to your table", "delivered"]
     : statusCopy[order.status] || ["Order update", "waiting"];
   return (
     <article className={`update-card update-${tone}`}>
       <div className="update-top"><span>ORDER · {order.id.slice(-5).toUpperCase()}</span><span>{dateLabel(order.createdAt)}</span></div>
-      <div className="update-main" role="status" aria-live="polite"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}${order.status === "ready" ? item.delivered ? " · delivered" : " · waiting for delivery" : ""}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
+      <div className="update-main" role="status" aria-live="polite"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => {
+        const itemLabel = item.delivered
+          ? "delivered"
+          : item.kitchenStatus === "ready"
+            ? "ready for delivery"
+            : item.kitchenStatus === "accepted"
+              ? "being prepared"
+              : item.kitchenStatus === "sent_to_kitchen"
+                ? "in the kitchen queue"
+                : "waiting for your waiter";
+        return `${item.quantity} × ${item.name} · ${itemLabel}`;
+      }).join(" · ")}</small></div><b>{money(order.total)}</b></div>
       {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> Kitchen note: {order.remark}</p>}
     </article>
   );
@@ -833,7 +904,12 @@ function StaffWorkspace({
   onInstallApp,
 }) {
   const role = profile.role;
-  const [orders, ordersError, ordersLoading] = useCollection("orders");
+  const assignedTableIds = Array.isArray(profile.assignedTableIds) ? profile.assignedTableIds : null;
+  const waiterOrderFilter = role === "waiter" && assignedTableIds
+    ? { field: "tableId", operator: "in", value: assignedTableIds }
+    : null;
+  const ordersEnabled = role !== "waiter" || assignedTableIds === null || assignedTableIds.length > 0;
+  const [orders, ordersError, ordersLoading] = useCollection("orders", ordersEnabled, waiterOrderFilter);
   const [ordersWithItems, orderItemsError, orderItemsLoading] = useOrderItems(orders);
   const [items, menuError] = useCollection("menu", role === "manager");
   const [tables, tablesError] = useCollection("tables", role === "manager");
@@ -845,6 +921,7 @@ function StaffWorkspace({
   const [staffAlert, setStaffAlert] = useState(null);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const priorOrderStatuses = useRef(new Map());
+  const priorItemStatuses = useRef(new Map());
   const orderSnapshotInitialized = useRef(false);
   const staffAlertTimer = useRef(null);
   const staffAlertSequence = useRef(0);
@@ -908,14 +985,16 @@ function StaffWorkspace({
     if (registrationError) issues.push(registrationError);
     setAlertSetupError(issues.join(" "));
   };
-  const alertStaff = (order, event) => {
+  const alertStaff = (order, event, item = null) => {
     const tableName = tableLabel(order.tableId);
     const alert = event === "ready"
       ? {
-          title: `${tableName} order ready`,
-          body: `The kitchen marked the order from ${tableName} ready.`,
+          title: item ? `${tableName} item ready` : `${tableName} order ready`,
+          body: item
+            ? `${item.name} from ${tableName} is ready for delivery.`
+            : `The kitchen marked the order from ${tableName} ready.`,
           sound: "ready",
-          speech: `${tableName}, order ready.`,
+          speech: `${tableName}, ${item ? `${item.name} is` : "order is"} ready for delivery.`,
         }
       : event === "cancelled"
         ? {
@@ -954,32 +1033,41 @@ function StaffWorkspace({
       .catch((reason) => setAlertSetupError(`Browser notification failed: ${reason.message}`));
   };
   useEffect(() => {
-    if (ordersLoading) return;
+    if (ordersLoading || orderItemsLoading) return;
     if (!orderSnapshotInitialized.current) {
-      priorOrderStatuses.current = new Map(orders.map((order) => [order.id, order.status]));
+      priorOrderStatuses.current = new Map(ordersWithItems.map((order) => [order.id, order.status]));
+      priorItemStatuses.current = new Map(ordersWithItems.flatMap((order) => (
+        order.items.map((item) => [`${order.id}:${item.id}`, item.kitchenStatus])
+      )));
       orderSnapshotInitialized.current = true;
       return;
     }
-    for (const order of orders) {
+    for (const order of ordersWithItems) {
       const previousStatus = priorOrderStatuses.current.get(order.id);
+      const isNewOrder = previousStatus === undefined;
       if (role === "waiter" && previousStatus === undefined && order.status === "pending_waiter") {
         alertStaff(order, "new");
       } else if (role === "kitchen" && previousStatus !== "sent_to_kitchen" && order.status === "sent_to_kitchen") {
         alertStaff(order, "new");
-      } else if (role === "waiter" && previousStatus !== "ready" && order.status === "ready") {
-        alertStaff(order, "ready");
       } else if (role === "waiter" && previousStatus !== "cancelled" && order.status === "cancelled") {
         alertStaff(order, "cancelled");
       } else if (role === "manager" && previousStatus === undefined && order.status === "pending_waiter") {
         alertStaff(order, "new");
-      } else if (role === "manager" && previousStatus !== "ready" && order.status === "ready") {
-        alertStaff(order, "ready");
       } else if (role === "manager" && previousStatus !== "cancelled" && order.status === "cancelled") {
         alertStaff(order, "cancelled");
       }
+      for (const item of order.items) {
+        const itemKey = `${order.id}:${item.id}`;
+        const previousItemStatus = priorItemStatuses.current.get(itemKey);
+        if (!isNewOrder && role === "waiter"
+          && previousItemStatus !== "ready" && item.kitchenStatus === "ready") {
+          alertStaff(order, "ready", item);
+        }
+        priorItemStatuses.current.set(itemKey, item.kitchenStatus);
+      }
       priorOrderStatuses.current.set(order.id, order.status);
     }
-  }, [orders, ordersLoading, role, alertsEnabled]);
+  }, [ordersWithItems, ordersLoading, orderItemsLoading, role, alertsEnabled]);
   useEffect(() => () => {
     if (staffAlertTimer.current) window.clearTimeout(staffAlertTimer.current);
   }, []);
@@ -1047,9 +1135,9 @@ function StaffWorkspace({
           {alertSetupError && <p role="alert">{alertSetupError}</p>}
         </section>}
         {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
-        {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} loading={ordersLoading || orderItemsLoading} />}
+        {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} profile={profile} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} loading={ordersLoading || orderItemsLoading} noAssignedTables={role === "waiter" && assignedTableIds?.length === 0} />}
         {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}
-        {role === "manager" && activePage === "Team" && <TeamManager profiles={profiles} currentUserId={user.uid} error={profilesError} />}
+        {role === "manager" && activePage === "Team" && <TeamManager profiles={profiles} currentUserId={user.uid} tables={tables} error={profilesError} />}
         {role === "manager" && activePage === "Tables" && <TablesManager tables={tables} error={tablesError} />}
       </main>
     </div>
@@ -1173,7 +1261,7 @@ function MetricCard({ label, value, change, icon, trend }) {
   return <article className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><div className="metric-bottom"><span>{change}</span><b><ArrowUpRight size={12} /> {trend}</b></div></article>;
 }
 
-function OrderBoard({ role, orders, error, loading }) {
+function OrderBoard({ role, profile, orders, error, loading, noAssignedTables }) {
   const [filter, setFilter] = useState("Active");
   const [busyId, setBusyId] = useState("");
   const [busyItemId, setBusyItemId] = useState("");
@@ -1182,24 +1270,26 @@ function OrderBoard({ role, orders, error, loading }) {
   const [actionError, setActionError] = useState("");
   const [clock, setClock] = useState(Date.now());
   const kitchen = role === "kitchen";
-  const hasAcceptedOrders = kitchen && orders.some((order) => order.status === "accepted");
+  const kitchenSection = kitchenSections.includes(profile.kitchenSection) ? profile.kitchenSection : "Kitchen";
+  const hasAcceptedOrders = kitchen && orders.some((order) => order.workflowStatus === "accepted" && order.status === "accepted");
   useEffect(() => {
     if (!hasAcceptedOrders) return undefined;
     const timerId = window.setInterval(() => setClock(Date.now()), 1000);
     return () => window.clearInterval(timerId);
   }, [hasAcceptedOrders]);
   const statusList = kitchen
-    ? ["sent_to_kitchen", "accepted", "ready", "cancelled"]
-    : ["pending_waiter", "sent_to_kitchen", "accepted", "ready", "cancelled"];
+    ? ["sent_to_kitchen", "accepted", "partially_ready", "ready", "cancelled"]
+    : ["pending_waiter", "sent_to_kitchen", "accepted", "partially_ready", "ready", "cancelled"];
   const filters = kitchen ? ["Active", "ready", "cancelled", "All"] : ["Active", "To deliver", "Delivered", "All"];
   const matchesFilter = (order) => {
     if (filter === "All") return true;
-    if (filter === "Active") return order.status !== "cancelled" && !(order.status === "ready" && isOrderDelivered(order));
-    if (filter === "To deliver") return order.status === "ready" && order.items.some((item) => item.delivered !== true);
-    if (filter === "Delivered") return order.status === "ready" && isOrderDelivered(order);
+    if (filter === "Active") return order.status !== "cancelled" && (kitchen ? order.status !== "ready" : !isOrderDelivered(order));
+    if (filter === "To deliver") return order.items.some((item) => item.kitchenStatus === "ready" && item.delivered !== true);
+    if (filter === "Delivered") return isOrderDelivered(order);
     return order.status === filter;
   };
   const filtered = orders.filter((order) => statusList.includes(order.status) && matchesFilter(order))
+    .filter((order) => !kitchen || order.items.some((item) => kitchenStationForItem(item) === kitchenSection))
     .sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
   const setStatus = async (order, status, extra = {}) => {
     setBusyId(order.id);
@@ -1219,9 +1309,22 @@ function OrderBoard({ role, orders, error, loading }) {
     setBusyItemId(key);
     setActionError("");
     try {
-      await updateDoc(doc(db, "orders", order.id, "items", item.id), {
-        delivered: true,
-        deliveredAt: serverTimestamp(),
+      const itemRef = doc(db, "orders", order.id, "items", item.id);
+      await runTransaction(db, async (transaction) => {
+        const itemSnapshot = await transaction.get(itemRef);
+        if (!itemSnapshot.exists()) throw new Error("This order item no longer exists.");
+        const itemData = itemSnapshot.data();
+        if (itemData.delivered === true) return;
+        if (itemData.kitchenStatus !== "ready") {
+          const orderSnapshot = await transaction.get(doc(db, "orders", order.id));
+          if (orderSnapshot.data()?.status !== "ready") {
+            throw new Error("This item is not ready for delivery yet.");
+          }
+        }
+        transaction.update(itemRef, {
+          delivered: true,
+          deliveredAt: serverTimestamp(),
+        });
       });
     } catch (reason) {
       const deploymentHint = reason.code === "permission-denied"
@@ -1232,25 +1335,87 @@ function OrderBoard({ role, orders, error, loading }) {
       setBusyItemId("");
     }
   };
+  const markItemReady = async (order, item) => {
+    const key = `${order.id}:${item.id}`;
+    setBusyItemId(key);
+    setActionError("");
+    try {
+      const itemRef = doc(db, "orders", order.id, "items", item.id);
+      await runTransaction(db, async (transaction) => {
+        const itemSnapshot = await transaction.get(itemRef);
+        if (!itemSnapshot.exists()) throw new Error("This order item no longer exists.");
+        const itemData = itemSnapshot.data();
+        if (itemData.kitchenStatus === "ready") return;
+        if (itemData.kitchenStatus && itemData.kitchenStatus !== "accepted") {
+          throw new Error("Accept the order before marking its items ready.");
+        }
+        transaction.update(itemRef, {
+          kitchenStatus: "ready",
+          readyAt: serverTimestamp(),
+        });
+      });
+    } catch (reason) {
+      setActionError(`Couldn't mark ${item.name} ready: ${reason.message}`);
+    } finally {
+      setBusyItemId("");
+    }
+  };
   return (
     <div className="board-page">
       <div className="workspace-heading"><div><p className="eyebrow">{kitchen ? "THE HEART OF THE CAFE" : "THE FLOOR, AT A GLANCE"}</p><h1>{kitchen ? "Kitchen queue." : "Orders &amp; tables."}</h1><p className="muted">{kitchen ? "Every good thing starts here." : "Make every table feel at home."}</p></div><span className="live-tag"><i /> LIVE ORDERS</span></div>
       {error && <ErrorBanner message={error} />}{actionError && <ErrorBanner message={actionError} />}
+      {kitchen && <div className="kitchen-station-filters" aria-label="Kitchen section"><span className="kitchen-section-badge">{kitchenSection}</span><span>Showing items assigned to this section.</span></div>}
       <div className="board-filters">{filters.map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{loading ? "Loading orders..." : `${filtered.length} ${filtered.length === 1 ? "order" : "orders"}`}</span></div>
-      {loading ? <div className="board-loading" role="status" aria-live="polite"><CoffeePourAnimation /><span>Gathering the latest orders...</span></div> : filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
-        <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
-        <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
-        <div className="order-card-items">{(order.items || []).map((item, index) => <div className={`order-card-item ${!kitchen && order.status === "ready" ? item.delivered ? "delivery-complete" : "delivery-pending" : ""}`} key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong>{!kitchen && order.status === "ready" && <><span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>{!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === `${order.id}:${item.id}`} onClick={() => markItemDelivered(order, item)}>{busyItemId === `${order.id}:${item.id}` ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}</>}</div>)}</div>
-        {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
-        <div className="order-actions">
-          {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
-          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted")}><Check size={15} /> Accept order</button>}
-          {kitchen && order.status === "accepted" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "ready")}><Check size={15} /> Mark ready</button>}
-          {kitchen && order.status === "sent_to_kitchen" && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
-          {kitchen && order.status === "accepted" && timestamp(order.acceptedAt || order.updatedAt) + 120000 > clock && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Cancel · {Math.ceil((timestamp(order.acceptedAt || order.updatedAt) + 120000 - clock) / 1000)}s left <X size={14} /></button>}
-          {busyId === order.id && <span className="saving-indicator">Saving...</span>}
+      {noAssignedTables ? (
+        <div className="empty-state"><span className="empty-icon"><UtensilsCrossed size={22} /></span><h3>No tables assigned yet.</h3><p>Ask your manager to assign one or more tables to your waiter account.</p></div>
+      ) : loading ? (
+        <div className="board-loading" role="status" aria-live="polite"><CoffeePourAnimation /><span>Gathering the latest orders...</span></div>
+      ) : filtered.length ? (
+        <div className="order-cards">
+          {filtered.map((order) => {
+            const visibleItems = kitchen
+              ? order.items.filter((item) => kitchenStationForItem(item) === kitchenSection)
+              : order.items;
+            return (
+              <article className="order-card" key={order.id}>
+                <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
+                <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
+                <div className="order-card-items">
+                  {visibleItems.map((item, index) => {
+                    const itemKey = `${order.id}:${item.id}`;
+                    const readyForDelivery = item.kitchenStatus === "ready";
+                    const deliveryClass = !kitchen && readyForDelivery
+                      ? item.delivered ? "delivery-complete" : "delivery-pending"
+                      : "";
+                    return (
+                      <div className={`order-card-item ${deliveryClass}`} key={`${item.itemId}-${index}`}>
+                        <span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span>
+                        <span className="order-line-rate">{money(item.price)} each</span>
+                        <strong className="order-line-total">{money(item.price * item.quantity)}</strong>
+                        {kitchen && order.workflowStatus === "accepted" && (readyForDelivery
+                          ? <span className="item-prep-status"><Check size={15} /> Ready for waiter</span>
+                          : <button type="button" className="item-ready-button" disabled={busyItemId === itemKey} onClick={() => markItemReady(order, item)}>{busyItemId === itemKey ? "Saving..." : "Mark ready"} <Check size={16} /></button>)}
+                        {!kitchen && readyForDelivery && <>
+                          <span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>
+                          {!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === itemKey} onClick={() => markItemDelivered(order, item)}>{busyItemId === itemKey ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}
+                        </>}
+                      </div>
+                    );
+                  })}
+                </div>
+                {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
+                <div className="order-actions">
+                  {!kitchen && order.workflowStatus === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}
+                  {kitchen && order.workflowStatus === "sent_to_kitchen" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "accepted")}><Check size={15} /> Accept order</button>}
+                  {kitchen && order.workflowStatus === "sent_to_kitchen" && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Can't make this <X size={14} /></button>}
+                  {kitchen && order.workflowStatus === "accepted" && order.status === "accepted" && timestamp(order.acceptedAt || order.updatedAt) + 120000 > clock && <button className="button button-danger" disabled={busyId === order.id} onClick={() => { setCancelOrder(order); setRemark(""); }}>Cancel · {Math.ceil((timestamp(order.acceptedAt || order.updatedAt) + 120000 - clock) / 1000)}s left <X size={14} /></button>}
+                  {busyId === order.id && <span className="saving-indicator">Saving...</span>}
+                </div>
+              </article>
+            );
+          })}
         </div>
-      </article>)}</div> : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{filter === "To deliver" ? "No ready items are waiting to be delivered." : filter === "Delivered" ? "No orders have been fully delivered yet." : kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}
+      ) : <div className="empty-state"><span className="empty-icon">{kitchen ? <ChefHat size={22} /> : <ShoppingBag size={22} />}</span><h3>{filter === "Active" ? "All caught up." : "Nothing on this list."}</h3><p>{filter === "To deliver" ? "No ready items are waiting to be delivered." : filter === "Delivered" ? "No orders have been fully delivered yet." : kitchen ? "New waiter-confirmed orders will land here." : "New orders from the tables will appear here."}</p></div>}
       {cancelOrder && <div className="modal-scrim"><form className="modal-card" onSubmit={(event) => { event.preventDefault(); if (!remark.trim()) return; setStatus(cancelOrder, "cancelled", { remark: remark.trim() }); }}><button type="button" className="modal-close icon-button" onClick={() => setCancelOrder(null)} aria-label="Close"><X size={18} /></button><p className="eyebrow">ORDER · {cancelOrder.id.slice(-5).toUpperCase()}</p><h2>Let them know what happened.</h2><p className="muted">This note will be shared with the customer, waiter, and manager right away.</p><label>Kitchen remark<textarea autoFocus required maxLength={250} value={remark} onChange={(event) => setRemark(event.target.value)} placeholder="e.g. Sorry, we're out of oat milk today." /></label><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setCancelOrder(null)}>Keep order</button><button className="button button-danger" disabled={!remark.trim() || Boolean(busyId)}>Cancel order <X size={14} /></button></div></form></div>}
     </div>
   );
@@ -1398,14 +1563,33 @@ function MenuManager({ items, error }) {
   );
 }
 
-function TeamManager({ profiles, currentUserId, error }) {
-  const [form, setForm] = useState({ name: "", email: "", role: "waiter", password: "" });
+function TeamManager({ profiles, currentUserId, tables, error }) {
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    role: "waiter",
+    password: "",
+    kitchenSection: "Kitchen",
+    assignedTableIds: [],
+  });
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
+  const [assignmentsTouched, setAssignmentsTouched] = useState(false);
+  const availableTableIds = activeTableIds(tables);
+  const availableTableKey = availableTableIds.join(",");
   const staff = profiles.filter((person) => person.role !== "manager" && person.id !== currentUserId);
+  useEffect(() => {
+    if (form.role === "waiter" && !assignmentsTouched && availableTableIds.length) {
+      setForm((current) => ({ ...current, assignedTableIds: availableTableIds }));
+    }
+  }, [availableTableKey, form.role, assignmentsTouched]);
   const createStaff = async (event) => {
     event.preventDefault();
+    if (form.role === "waiter" && !form.assignedTableIds.some((id) => availableTableIds.includes(id))) {
+      setFormError("Assign at least one active table to this waiter. Set up tables first if needed.");
+      return;
+    }
     setBusy(true);
     setFormError("");
     setMessage("");
@@ -1419,6 +1603,8 @@ function TeamManager({ profiles, currentUserId, error }) {
           email: form.email.trim(),
           role: form.role,
           active: true,
+          ...(form.role === "waiter" ? { assignedTableIds: form.assignedTableIds } : {}),
+          ...(form.role === "kitchen" ? { kitchenSection: form.kitchenSection } : {}),
           createdAt: serverTimestamp(),
         });
       } catch (reason) {
@@ -1430,7 +1616,15 @@ function TeamManager({ profiles, currentUserId, error }) {
         throw reason;
       }
       setMessage(`${form.name.trim()} added as ${form.role}.`);
-      setForm({ name: "", email: "", role: "waiter", password: "" });
+      setForm({
+        name: "",
+        email: "",
+        role: "waiter",
+        password: "",
+        kitchenSection: "Kitchen",
+        assignedTableIds: availableTableIds,
+      });
+      setAssignmentsTouched(false);
     } catch (reason) {
       setFormError(reason.message);
     } finally {
@@ -1462,9 +1656,113 @@ function TeamManager({ profiles, currentUserId, error }) {
   return (
     <div className="manager-page"><div className="workspace-heading"><div><p className="eyebrow">GOOD PEOPLE MAKE GOOD COFFEE</p><h1>Your people.</h1><p className="muted">Create accounts and look after your cafe team.</p></div><span className="count-pill">{staff.filter((person) => person.active).length} active</span></div>
       {error && <ErrorBanner message={error} />}{formError && <ErrorBanner message={formError} />}{message && <div className="notice-banner"><Check size={16} />{message}<button onClick={() => setMessage("")}><X size={14} /></button></div>}
-      <div className="manager-two-col team-layout"><form className="panel manager-form" onSubmit={createStaff}><div className="panel-heading"><div><p className="eyebrow">A NEW FACE</p><h2>Add a team member</h2></div></div><label>Full name<input required maxLength={80} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Their name" /></label><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="name@example.com" /></label><label>Role<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option></select></label><label>Temporary password<input required type="password" minLength={6} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 6 characters" /></label><button className="button button-dark full-button" disabled={busy}>{busy ? "Creating account..." : "Create account"} <Users size={15} /></button><p className="form-hint">Share the temporary password privately. Staff can change it from Firebase Authentication.</p></form>
-        <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">YOUR TEAM</p><h2>People at the cafe</h2></div></div>{staff.length ? <div className="staff-list">{staff.map((person) => <article className={`staff-row ${person.active === false ? "staff-inactive" : ""}`} key={person.id}><span className="avatar">{(person.name || person.role).slice(0, 1).toUpperCase()}</span><div className="staff-info"><strong>{person.name}</strong><small>{person.email}</small></div><span className={`role-pill role-${person.role}`}>{person.role}</span><span className={`availability ${person.active === false ? "off" : ""}`}>{person.active === false ? "Inactive" : "Active"}</span><div className="managed-item-actions"><button className="text-button" onClick={() => toggleActive(person)}>{person.active === false ? "Reactivate" : "Deactivate"}</button><button className="text-button danger-text" onClick={() => remove(person)}>Remove access</button></div></article>)}</div> : <div className="small-empty">Your team list is empty. Add your first teammate.</div>}</section>
+      <div className="manager-two-col team-layout"><form className="panel manager-form" onSubmit={createStaff}><div className="panel-heading"><div><p className="eyebrow">A NEW FACE</p><h2>Add a team member</h2></div></div><label>Full name<input required maxLength={80} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Their name" /></label><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="name@example.com" /></label><label>Role<select value={form.role} onChange={(event) => {
+        const role = event.target.value;
+        setForm({ ...form, role, assignedTableIds: role === "waiter" ? availableTableIds : [] });
+        setAssignmentsTouched(false);
+      }}><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option></select></label>
+        {form.role === "kitchen" && <label>Kitchen section<select value={form.kitchenSection} onChange={(event) => setForm({ ...form, kitchenSection: event.target.value })}>{kitchenSections.map((section) => <option key={section} value={section}>{section}</option>)}</select></label>}
+        {form.role === "waiter" && <TableAssignmentPicker tables={tables} selectedTableIds={form.assignedTableIds} onChange={(assignedTableIds) => {
+          setAssignmentsTouched(true);
+          setForm((current) => ({ ...current, assignedTableIds }));
+        }} />}
+        <label>Temporary password<input required type="password" minLength={6} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 6 characters" /></label><button className="button button-dark full-button" disabled={busy}>{busy ? "Creating account..." : "Create account"} <Users size={15} /></button><p className="form-hint">Share the temporary password privately. Staff can change it from Firebase Authentication.</p></form>
+        <section className="panel item-list-panel"><div className="panel-heading"><div><p className="eyebrow">YOUR TEAM</p><h2>People at the cafe</h2></div></div>{staff.length ? <div className="staff-list">{staff.map((person) => <article className={`staff-row ${person.active === false ? "staff-inactive" : ""}`} key={person.id}><span className="avatar">{(person.name || person.role).slice(0, 1).toUpperCase()}</span><div className="staff-info"><strong>{person.name}</strong><small>{person.email}</small></div><span className={`role-pill role-${person.role}`}>{person.role}</span><span className={`availability ${person.active === false ? "off" : ""}`}>{person.active === false ? "Inactive" : "Active"}</span>
+          {person.role === "waiter" && <WaiterTableAssignmentEditor person={person} tables={tables} onError={setFormError} onSaved={setMessage} />}
+          {person.role === "kitchen" && <KitchenSectionEditor person={person} onError={setFormError} onSaved={setMessage} />}
+          <div className="managed-item-actions"><button className="text-button" onClick={() => toggleActive(person)}>{person.active === false ? "Reactivate" : "Deactivate"}</button><button className="text-button danger-text" onClick={() => remove(person)}>Remove access</button></div></article>)}</div> : <div className="small-empty">Your team list is empty. Add your first teammate.</div>}</section>
       </div>
+    </div>
+  );
+}
+
+function TableAssignmentPicker({ tables, selectedTableIds, onChange }) {
+  const activeIds = activeTableIds(tables);
+  const allActiveSelected = activeIds.length > 0 && activeIds.every((id) => selectedTableIds.includes(id));
+  const toggleTable = (tableId) => {
+    onChange(selectedTableIds.includes(tableId)
+      ? selectedTableIds.filter((id) => id !== tableId)
+      : [...selectedTableIds, tableId]);
+  };
+  const toggleActiveTables = () => {
+    onChange(allActiveSelected
+      ? selectedTableIds.filter((id) => !activeIds.includes(id))
+      : [...new Set([...selectedTableIds, ...activeIds])]);
+  };
+  return (
+    <fieldset className="table-assignment-picker">
+      <legend>Waiter tables</legend>
+      {tables.length ? <>
+        <button type="button" className="text-button" onClick={toggleActiveTables}>{allActiveSelected ? "Clear active tables" : "Select all active tables"}</button>
+        <div className="table-assignment-grid">
+          {tables.slice().sort((a, b) => Number(a.id.replace("Table", "")) - Number(b.id.replace("Table", ""))).map((table) => (
+            <label className={table.active === false ? "assignment-table inactive" : "assignment-table"} key={table.id}>
+              <input type="checkbox" checked={selectedTableIds.includes(table.id)} onChange={() => toggleTable(table.id)} />
+              {tableLabel(table.name || table.id)}
+            </label>
+          ))}
+        </div>
+        <span className="form-hint">Waiters can share tables. Only selected tables appear in this waiter’s order queue.</span>
+      </> : <span className="form-hint">Set up the cafe tables on the Tables page before assigning a waiter.</span>}
+    </fieldset>
+  );
+}
+
+function WaiterTableAssignmentEditor({ person, tables, onError, onSaved }) {
+  const activeIds = activeTableIds(tables);
+  const assignmentsKey = JSON.stringify(person.assignedTableIds ?? null);
+  const activeIdsKey = activeIds.join(",");
+  const [selectedTableIds, setSelectedTableIds] = useState(() => (
+    Array.isArray(person.assignedTableIds) ? person.assignedTableIds : activeIds
+  ));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setSelectedTableIds(Array.isArray(person.assignedTableIds) ? person.assignedTableIds : activeIds);
+  }, [assignmentsKey, activeIdsKey]);
+  const save = async () => {
+    setBusy(true);
+    onError("");
+    try {
+      await updateDoc(doc(db, "profiles", person.id), {
+        assignedTableIds: [...new Set(selectedTableIds)],
+        updatedAt: serverTimestamp(),
+      });
+      onSaved(`${person.name}'s table assignments were updated.`);
+    } catch (reason) {
+      onError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="staff-assignment-editor">
+      <summary>{Array.isArray(person.assignedTableIds) ? `${person.assignedTableIds.length} tables assigned · Manage` : "All tables assigned · Manage"}</summary>
+      <TableAssignmentPicker tables={tables} selectedTableIds={selectedTableIds} onChange={setSelectedTableIds} />
+      <button type="button" className="button button-outline" onClick={save} disabled={busy || !tables.length}>{busy ? "Saving..." : "Save table assignments"}</button>
+    </details>
+  );
+}
+
+function KitchenSectionEditor({ person, onError, onSaved }) {
+  const [section, setSection] = useState(person.kitchenSection || "Kitchen");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setSection(person.kitchenSection || "Kitchen"), [person.kitchenSection]);
+  const save = async () => {
+    setBusy(true);
+    onError("");
+    try {
+      await updateDoc(doc(db, "profiles", person.id), { kitchenSection: section, updatedAt: serverTimestamp() });
+      onSaved(`${person.name}'s section was updated to ${section}.`);
+    } catch (reason) {
+      onError(reason.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="staff-kitchen-editor">
+      <label>{person.kitchenSection || "Kitchen"} section<select value={section} onChange={(event) => setSection(event.target.value)}>{kitchenSections.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+      <button type="button" className="text-button" onClick={save} disabled={busy}>{busy ? "Saving..." : "Save section"}</button>
     </div>
   );
 }
@@ -1481,14 +1779,14 @@ function TablesManager({ tables, error }) {
     setFormError("");
     try {
       const existing = new Set(tables.map((table) => table.id));
-      const missing = Array.from({ length: 10 }, (_, index) => `Table${index + 1}`)
+      const missing = defaultTableIds
         .filter((id) => !existing.has(id));
       await Promise.all(missing.map((id) => setDoc(doc(db, "tables", id), {
         name: id,
         active: true,
         createdAt: serverTimestamp(),
       })));
-      setMessage("Tables 1–10 are ready. Each has its own QR code.");
+      setMessage(`Tables 1–${maxTableNumber} are ready. Each has its own QR code.`);
     } catch (reason) {
       setFormError(reason.message);
     } finally {
@@ -1498,8 +1796,8 @@ function TablesManager({ tables, error }) {
   const addTable = async (event) => {
     event.preventDefault();
     const number = Number(label.replace(/^Table\s*/i, ""));
-    if (!Number.isInteger(number) || number < 1 || number > 10) {
-      setFormError("Choose a table number from 1 to 10.");
+    if (!Number.isInteger(number) || number < 1 || number > maxTableNumber) {
+      setFormError(`Choose a table number from 1 to ${maxTableNumber}.`);
       return;
     }
     try {
@@ -1529,7 +1827,7 @@ function TablesManager({ tables, error }) {
   return (
     <div className="manager-page"><div className="workspace-heading"><div><p className="eyebrow">A SEAT AT THE TABLE</p><h1>Tables &amp; QR codes.</h1><p className="muted">Every table gets its own little front door to the menu.</p></div><span className="count-pill"><QrCode size={14} /> {tables.length} tables</span></div>
       {error && <ErrorBanner message={error} />}{formError && <ErrorBanner message={formError} />}{message && <div className="notice-banner"><Check size={16} />{message}<button onClick={() => setMessage("")}><X size={14} /></button></div>}
-      <section className="panel tables-toolbar"><div><h2>Table setup</h2><p className="muted">Start with Table1 through Table10, or add an individual table.</p></div><div className="tables-toolbar-actions"><button className="button button-outline" onClick={initializeTables} disabled={busy}>{busy ? "Setting up..." : tables.length >= 10 ? "Set up missing tables" : "Set up 10 tables"} <QrCode size={15} /></button><button className="button button-outline" onClick={() => window.print()} disabled={!tableRows.length}><Download size={15} /> Print QR codes</button></div><form className="add-table-form" onSubmit={addTable}><input value={label} onChange={(event) => setLabel(event.target.value)} aria-label="Table number" placeholder="Table number (1–10)" /><button className="button button-dark">Add table <Plus size={14} /></button></form></section>
+      <section className="panel tables-toolbar"><div><h2>Table setup</h2><p className="muted">Start with Table1 through Table{maxTableNumber}, or add an individual table.</p></div><div className="tables-toolbar-actions"><button className="button button-outline" onClick={initializeTables} disabled={busy}>{busy ? "Setting up..." : tables.length >= maxTableNumber ? "Set up missing tables" : `Set up ${maxTableNumber} tables`} <QrCode size={15} /></button><button className="button button-outline" onClick={() => window.print()} disabled={!tableRows.length}><Download size={15} /> Print QR codes</button></div><form className="add-table-form" onSubmit={addTable}><input value={label} onChange={(event) => setLabel(event.target.value)} aria-label="Table number" placeholder={`Table number (1–${maxTableNumber})`} /><button className="button button-dark">Add table <Plus size={14} /></button></form></section>
       <div className="qr-origin"><label>Site address for printed QR codes <input type="url" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="https://your-cafe.example" /></label><span>Set this to your public website URL before printing.</span></div>
       {tableRows.length ? <div className="table-qr-grid">{tableRows.map((table) => {
         let qrValue = "";
@@ -1541,7 +1839,7 @@ function TablesManager({ tables, error }) {
           qrValue = "";
         }
         return <article key={table.id} className={`qr-card ${table.active === false ? "qr-inactive" : ""}`}><div className="qr-card-top"><span className="table-number">{table.name || table.id}</span><span className={`availability ${table.active === false ? "off" : ""}`}>{table.active === false ? "Inactive" : "Active"}</span></div><div className="qr-code-wrap">{qrValue ? <QRCodeSVG value={qrValue} size={124} level="M" includeMargin bgColor="#fffefa" fgColor="#30271f" /> : <span className="qr-error">Enter a valid website URL above to generate this code.</span>}</div><p>Scan for menu &amp; ordering</p><div className="qr-card-actions"><button className="text-button" onClick={() => toggle(table)}>{table.active === false ? "Activate" : "Deactivate"}</button><button className="text-button danger-text" onClick={() => remove(table)}>Remove</button></div></article>;
-      })}</div> : <div className="empty-state"><span className="empty-icon"><QrCode size={22} /></span><h3>Ten tables, ten little doorways.</h3><p>Set up Table1 through Table10 to create your individual QR codes.</p><button className="button button-dark" onClick={initializeTables} disabled={busy}>Set up my tables <ArrowRight size={15} /></button></div>}
+      })}</div> : <div className="empty-state"><span className="empty-icon"><QrCode size={22} /></span><h3>{maxTableNumber} tables, {maxTableNumber} little doorways.</h3><p>Set up Table1 through Table{maxTableNumber} to create your individual QR codes.</p><button className="button button-dark" onClick={initializeTables} disabled={busy}>Set up my tables <ArrowRight size={15} /></button></div>}
     </div>
   );
 }

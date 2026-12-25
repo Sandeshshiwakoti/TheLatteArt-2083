@@ -17,12 +17,34 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.active == true;
     }
 
-    function staff() {
-      return hasRole('manager') || hasRole('waiter') || hasRole('kitchen');
-    }
-
     function manager() {
       return hasRole('manager');
+    }
+
+    function waiterAssignedToTable(tableId) {
+      return hasRole('waiter')
+        && (!get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.keys().hasAny(['assignedTableIds'])
+          || (get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.assignedTableIds is list
+            && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.assignedTableIds.hasAny([tableId])));
+    }
+
+    function kitchenAssignedToItem(itemData) {
+      let profilePath = /databases/$(database)/documents/profiles/$(request.auth.uid);
+      let menuPath = /databases/$(database)/documents/menu/$(itemData.itemId);
+      let section = get(profilePath).data.get('kitchenSection', 'Kitchen');
+      let category = itemData.get('category',
+        exists(menuPath) ? get(menuPath).data.get('category', '') : '');
+      let bar2Categories = [
+        'Smoothie', 'Refresher', 'Shake', 'Mocktails', 'Soft Drink',
+        'Lassi', 'Bubble Tea', 'Espresso Based Coffee',
+        'Blended Ice Coffee', 'Fresh Juice'
+      ];
+      return hasRole('kitchen')
+        && ((section == 'Bar1' && category in ['Tea', 'Hookah'])
+          || (section == 'Bar2' && category in bar2Categories)
+          || (section == 'Kitchen'
+            && !(category in ['Tea', 'Hookah'])
+            && !(category in bar2Categories)));
     }
 
     function activeTable(tableId) {
@@ -39,13 +61,16 @@ service cloud.firestore {
     function validOrderLine() {
       let menuPath = /databases/$(database)/documents/menu/$(request.resource.data.itemId);
       return request.resource.data.keys().hasAll(['itemId', 'name', 'price', 'quantity'])
-        && request.resource.data.keys().hasOnly(['itemId', 'name', 'price', 'quantity'])
+        && request.resource.data.keys().hasOnly(['itemId', 'name', 'price', 'quantity', 'category'])
         && request.resource.data.itemId is string
         && request.resource.data.name is string
         && request.resource.data.quantity is int
         && request.resource.data.quantity >= 1
         && request.resource.data.quantity <= 20
         && request.resource.data.price is int
+        && (!request.resource.data.keys().hasAny(['category'])
+          || (request.resource.data.category is string
+            && request.resource.data.category == get(menuPath).data.category))
         && get(menuPath).data.available != false
         && request.resource.data.name == get(menuPath).data.name
         && request.resource.data.price == get(menuPath).data.price;
@@ -67,7 +92,10 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow read: if staff() || (signedIn() && resource.data.customerUid == request.auth.uid);
+      allow read: if manager()
+        || hasRole('kitchen')
+        || waiterAssignedToTable(resource.data.tableId)
+        || (signedIn() && resource.data.customerUid == request.auth.uid);
       allow create: if customer()
         && request.resource.data.keys().hasAll([
           'customerUid', 'customerName', 'tableId', 'firstItemId',
@@ -81,7 +109,7 @@ service cloud.firestore {
         && request.resource.data.customerName is string
         && request.resource.data.customerName.size() <= 80
         && request.resource.data.tableId is string
-        && request.resource.data.tableId.matches('^Table([1-9]|10)$')
+        && request.resource.data.tableId.matches('^Table([1-9]|1[0-9]|2[0-9]|30)$')
         && activeTable(request.resource.data.tableId)
         && request.resource.data.firstItemId is string
         && request.resource.data.status == 'pending_waiter'
@@ -93,7 +121,7 @@ service cloud.firestore {
         );
       allow delete: if manager();
       allow update: if manager()
-        || (hasRole('waiter')
+        || (waiterAssignedToTable(resource.data.tableId)
           && resource.data.status == 'pending_waiter'
           && request.resource.data.status == 'sent_to_kitchen'
           && request.resource.data.diff(resource.data).affectedKeys()
@@ -121,7 +149,9 @@ service cloud.firestore {
           ));
 
       match /items/{itemId} {
-        allow read: if staff()
+        allow read: if manager()
+          || hasRole('kitchen')
+          || waiterAssignedToTable(get(/databases/$(database)/documents/orders/$(orderId)).data.tableId)
           || (customer()
             && get(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid);
         allow create: if customer()
@@ -129,13 +159,25 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status == 'pending_waiter'
           && validOrderLine();
-        allow update: if (hasRole('waiter') || manager())
-          && get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'ready'
-          && resource.data.get('delivered', false) == false
-          && request.resource.data.delivered == true
-          && request.resource.data.deliveredAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['delivered', 'deliveredAt']);
+        allow update: if (
+            (waiterAssignedToTable(get(/databases/$(database)/documents/orders/$(orderId)).data.tableId) || manager())
+            && (resource.data.get('kitchenStatus', '') == 'ready'
+              || get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'ready')
+            && resource.data.get('delivered', false) == false
+            && request.resource.data.delivered == true
+            && request.resource.data.deliveredAt == request.time
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['delivered', 'deliveredAt'])
+          )
+          || (
+            kitchenAssignedToItem(resource.data)
+            && get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'accepted'
+            && resource.data.get('kitchenStatus', 'accepted') == 'accepted'
+            && request.resource.data.kitchenStatus == 'ready'
+            && request.resource.data.readyAt == request.time
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['kitchenStatus', 'readyAt'])
+          );
         allow delete: if manager();
       }
     }
@@ -147,7 +189,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['customerUid', 'tableId', 'createdAt'])
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.tableId is string
-        && request.resource.data.tableId.matches('^Table([1-9]|10)$')
+        && request.resource.data.tableId.matches('^Table([1-9]|1[0-9]|2[0-9]|30)$')
         && activeTable(request.resource.data.tableId)
         && request.resource.data.createdAt == request.time;
       allow update: if false;

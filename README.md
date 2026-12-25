@@ -22,12 +22,12 @@ The customer menu uses the cafe's cropped official logo, hides staff sign-in on 
 
 ## Roles
 
-- **Customer:** browse available menu items, order from a table QR code, and follow order status and kitchen remarks.
+- **Customer:** browse available menu items, order from a table QR code, and follow live order status, per-item delivery updates, and kitchen remarks while the page is open.
 - **Waiter:** confirm incoming orders and send them to the kitchen.
 - **Kitchen:** accept queued orders, mark them ready, or cancel with a remark visible to the customer, waiter, and manager. An accepted order can be cancelled for up to two minutes after acceptance; Firestore rules enforce this limit.
-- **Manager:** maintain menu items, staff profiles, and tables; view live order, sales, and visit analytics.
+- **Manager:** maintain menu items, staff profiles, and tables; view live order, sales, and visit analytics; and oversee ready-item delivery.
 
-Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Waiters can mark each ready order item delivered separately; partially delivered orders stay in the delivery queue until every item is marked. Managers can permanently clear all orders, order items, and visit history from the dashboard by typing `CLEAR HISTORY`; menu items, staff profiles, and tables are retained. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
+Staff accounts created by a manager use Firebase Email/Password authentication. Staff can request a password reset from the sign-in page. Waiters and managers can mark each ready order item delivered separately; partially delivered orders stay in the delivery queue until every item is marked. Managers can permanently clear all orders, order items, and visit history from the dashboard by typing `CLEAR HISTORY`; menu items, staff profiles, and tables are retained. Removing a waiter or kitchen member removes their Firestore profile and immediately blocks cafe access; the Firebase Authentication identity remains and can be deleted separately in Firebase Console.
 
 Manager, waiter, and kitchen pages show controls to enable alerts and install the app for 30 seconds after staff sign-in. On iPhone/iPad, open the site in Safari and use **Share → Add to Home Screen**; on Android, use **Install app** or the browser's **Add to Home screen** option. Staff must enable notifications on each device. On Firebase Spark, order alerts work only while the app is open and connected; installing the app does not keep it running after it is closed. Closed-app push notifications require Firebase Cloud Messaging with a trusted server sender, which is outside the free Spark-only setup. Customer checkout also plays a short confirmation sound.
 

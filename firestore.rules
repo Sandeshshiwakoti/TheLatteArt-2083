@@ -129,7 +129,7 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerUid == request.auth.uid
           && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status == 'pending_waiter'
           && validOrderLine();
-        allow update: if hasRole('waiter')
+        allow update: if (hasRole('waiter') || manager())
           && get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'ready'
           && resource.data.get('delivered', false) == false
           && request.resource.data.delivered == true

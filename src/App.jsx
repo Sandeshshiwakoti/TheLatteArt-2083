@@ -772,11 +772,14 @@ const statusCopy = {
 };
 
 function OrderUpdate({ order }) {
-  const [label, tone] = statusCopy[order.status] || ["Order update", "waiting"];
+  const delivered = order.status === "ready" && isOrderDelivered(order);
+  const [label, tone] = delivered
+    ? ["Delivered to your table", "delivered"]
+    : statusCopy[order.status] || ["Order update", "waiting"];
   return (
     <article className={`update-card update-${tone}`}>
       <div className="update-top"><span>ORDER · {order.id.slice(-5).toUpperCase()}</span><span>{dateLabel(order.createdAt)}</span></div>
-      <div className="update-main"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}${order.status === "ready" ? item.delivered ? " · delivered" : " · waiting for delivery" : ""}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
+      <div className="update-main" role="status" aria-live="polite"><span className={`status-dot ${tone}`} /><div><strong>{label}</strong><small>{(order.items || []).map((item) => `${item.quantity} × ${item.name}${order.status === "ready" ? item.delivered ? " · delivered" : " · waiting for delivery" : ""}`).join(" · ")}</small></div><b>{money(order.total)}</b></div>
       {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> Kitchen note: {order.remark}</p>}
     </article>
   );
@@ -943,8 +946,8 @@ function StaffWorkspace({
     staffAlertTimer.current = window.setTimeout(() => setStaffAlert(null), 6500);
     if (!alertsEnabled) return;
     playAlertTone(alert.sound).catch((reason) => setAlertSetupError(`Sound alert failed: ${reason.message}`));
-    if (alert.speech) speakMessage(alert.speech);
-    if (event === "ready" && typeof navigator.vibrate === "function") {
+    if (alert.speech && role === "waiter") speakMessage(alert.speech);
+    if (event === "ready" && role === "waiter" && typeof navigator.vibrate === "function") {
       navigator.vibrate([180, 90, 180, 90, 320]);
     }
     displayStaffNotification(alert.title, alert.body, `${order.id}-${event}`)
@@ -1221,7 +1224,10 @@ function OrderBoard({ role, orders, error, loading }) {
         deliveredAt: serverTimestamp(),
       });
     } catch (reason) {
-      setActionError(`Couldn't mark ${item.name} delivered: ${reason.message}`);
+      const deploymentHint = reason.code === "permission-denied"
+        ? " Confirm the current Firestore rules are deployed and this account has an active waiter or manager role."
+        : "";
+      setActionError(`Couldn't mark ${item.name} delivered: ${reason.message}${deploymentHint}`);
     } finally {
       setBusyItemId("");
     }
@@ -1234,7 +1240,7 @@ function OrderBoard({ role, orders, error, loading }) {
       {loading ? <div className="board-loading" role="status" aria-live="polite"><CoffeePourAnimation /><span>Gathering the latest orders...</span></div> : filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
         <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
         <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
-        <div className="order-card-items">{(order.items || []).map((item, index) => <div className={`order-card-item ${item.delivered ? "item-delivered" : ""}`} key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong>{!kitchen && order.status === "ready" && <><span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>{!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === `${order.id}:${item.id}`} onClick={() => markItemDelivered(order, item)}>{busyItemId === `${order.id}:${item.id}` ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}</>}</div>)}</div>
+        <div className="order-card-items">{(order.items || []).map((item, index) => <div className={`order-card-item ${!kitchen && order.status === "ready" ? item.delivered ? "delivery-complete" : "delivery-pending" : ""}`} key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong>{!kitchen && order.status === "ready" && <><span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>{!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === `${order.id}:${item.id}`} onClick={() => markItemDelivered(order, item)}>{busyItemId === `${order.id}:${item.id}` ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}</>}</div>)}</div>
         {order.remark && <p className="kitchen-remark"><ChefHat size={14} /> {order.remark}</p>}
         <div className="order-actions">
           {!kitchen && order.status === "pending_waiter" && <button className="button button-dark" disabled={busyId === order.id} onClick={() => setStatus(order, "sent_to_kitchen")}>Confirm &amp; send to kitchen <ArrowRight size={15} /></button>}

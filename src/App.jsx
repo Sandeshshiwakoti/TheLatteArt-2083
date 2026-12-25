@@ -173,14 +173,19 @@ function useCollection(path, enabled = true) {
 
 function useOrderItems(orders) {
   const [itemsByOrder, setItemsByOrder] = useState({});
+  const [loadedOrderIds, setLoadedOrderIds] = useState([]);
   const [error, setError] = useState("");
   const orderIds = orders.map((order) => order.id).sort().join(",");
 
   useEffect(() => {
     const ids = orderIds ? orderIds.split(",") : [];
     setItemsByOrder({});
+    setLoadedOrderIds([]);
     setError("");
     if (!ids.length) return undefined;
+    const markLoaded = (orderId) => {
+      setLoadedOrderIds((current) => current.includes(orderId) ? current : [...current, orderId]);
+    };
     const unsubscribers = ids.map((orderId) => onSnapshot(
       collection(db, "orders", orderId, "items"),
       (snapshot) => {
@@ -188,13 +193,18 @@ function useOrderItems(orders) {
           ...current,
           [orderId]: snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
         }));
+        markLoaded(orderId);
         setError("");
       },
-      (reason) => setError(reason.message),
+      (reason) => {
+        setError(reason.message);
+        markLoaded(orderId);
+      },
     ));
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [orderIds]);
 
+  const loading = orders.some((order) => !loadedOrderIds.includes(order.id));
   return [
     orders.map((order) => {
       const items = itemsByOrder[order.id] || [];
@@ -205,6 +215,7 @@ function useOrderItems(orders) {
       };
     }),
     error,
+    loading,
   ];
 }
 
@@ -323,9 +334,10 @@ export default function App() {
   }
   if ((!user || profileLoading) && !canRenderQrMenu) {
     return (
-      <div className="loading-screen">
-        <div className="brand-mark"><Coffee size={22} /></div>
-        <span>Preparing your table...</span>
+      <div className="loading-screen" role="status" aria-live="polite">
+        <CoffeePourAnimation />
+        <h1>The Latte Art is opening...</h1>
+        <span>Fresh coffee and a warm welcome are on their way.</span>
       </div>
     );
   }
@@ -433,14 +445,26 @@ function AuthFailure({ error, onRetry }) {
   return (
     <main className="auth-page">
       <div className="auth-card">
-        <span className="auth-icon"><CircleAlert size={20} /></span>
+        <CoffeePourAnimation />
         <p className="eyebrow">A LITTLE CONNECTION TROUBLE</p>
-        <h1>We couldn't open the cafe.</h1>
-        <p className="muted">Guest access needs to be enabled in Firebase Authentication. Check the connection and try again.</p>
+        <h1>The Latte Art is opening...</h1>
+        <p className="muted">We're having trouble connecting to the cafe. Check the connection and try again.</p>
         {error && <ErrorBanner message={error} />}
         <button className="button button-dark full-button" onClick={onRetry}>Try again <ArrowRight size={15} /></button>
       </div>
     </main>
+  );
+}
+
+function CoffeePourAnimation() {
+  return (
+    <span className="coffee-pour" aria-hidden="true">
+      <span className="coffee-steam steam-one" />
+      <span className="coffee-steam steam-two" />
+      <span className="coffee-steam steam-three" />
+      <span className="coffee-cup-handle" />
+      <span className="coffee-cup"><span className="coffee-fill" /></span>
+    </span>
   );
 }
 
@@ -807,7 +831,7 @@ function StaffWorkspace({
 }) {
   const role = profile.role;
   const [orders, ordersError, ordersLoading] = useCollection("orders");
-  const [ordersWithItems, orderItemsError] = useOrderItems(orders);
+  const [ordersWithItems, orderItemsError, orderItemsLoading] = useOrderItems(orders);
   const [items, menuError] = useCollection("menu", role === "manager");
   const [tables, tablesError] = useCollection("tables", role === "manager");
   const [profiles, profilesError] = useCollection("profiles", role === "manager");
@@ -1020,7 +1044,7 @@ function StaffWorkspace({
           {alertSetupError && <p role="alert">{alertSetupError}</p>}
         </section>}
         {role === "manager" && activePage === "Overview" && <ManagerDashboard orders={ordersWithItems} visits={visits} items={items} profiles={profiles} errors={[ordersError, orderItemsError, visitsError, menuError, profilesError]} />}
-        {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} />}
+        {(activePage === "Orders" || activePage === "Kitchen") && <OrderBoard role={role} orders={ordersWithItems} error={[ordersError, orderItemsError].filter(Boolean).join(" ")} loading={ordersLoading || orderItemsLoading} />}
         {role === "manager" && activePage === "Menu" && <MenuManager items={items} error={menuError} />}
         {role === "manager" && activePage === "Team" && <TeamManager profiles={profiles} currentUserId={user.uid} error={profilesError} />}
         {role === "manager" && activePage === "Tables" && <TablesManager tables={tables} error={tablesError} />}
@@ -1146,7 +1170,7 @@ function MetricCard({ label, value, change, icon, trend }) {
   return <article className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><div className="metric-bottom"><span>{change}</span><b><ArrowUpRight size={12} /> {trend}</b></div></article>;
 }
 
-function OrderBoard({ role, orders, error }) {
+function OrderBoard({ role, orders, error, loading }) {
   const [filter, setFilter] = useState("Active");
   const [busyId, setBusyId] = useState("");
   const [busyItemId, setBusyItemId] = useState("");
@@ -1206,8 +1230,8 @@ function OrderBoard({ role, orders, error }) {
     <div className="board-page">
       <div className="workspace-heading"><div><p className="eyebrow">{kitchen ? "THE HEART OF THE CAFE" : "THE FLOOR, AT A GLANCE"}</p><h1>{kitchen ? "Kitchen queue." : "Orders &amp; tables."}</h1><p className="muted">{kitchen ? "Every good thing starts here." : "Make every table feel at home."}</p></div><span className="live-tag"><i /> LIVE ORDERS</span></div>
       {error && <ErrorBanner message={error} />}{actionError && <ErrorBanner message={actionError} />}
-      <div className="board-filters">{filters.map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{filtered.length} {filtered.length === 1 ? "order" : "orders"}</span></div>
-      {filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
+      <div className="board-filters">{filters.map((item) => <button key={item} onClick={() => setFilter(item)} className={filter === item ? "category-tab active" : "category-tab"}>{item === "All" ? "All orders" : item[0].toUpperCase() + item.slice(1)}</button>)}<span className="board-count">{loading ? "Loading orders..." : `${filtered.length} ${filtered.length === 1 ? "order" : "orders"}`}</span></div>
+      {loading ? <div className="board-loading" role="status" aria-live="polite"><CoffeePourAnimation /><span>Gathering the latest orders...</span></div> : filtered.length ? <div className="order-cards">{filtered.map((order) => <article className="order-card" key={order.id}>
         <div className="order-card-head"><div><span className="order-number">ORDER · {order.id.slice(-5).toUpperCase()}</span><span className="order-time"><Clock3 size={13} /> {dateLabel(order.createdAt)}</span></div><span className={`order-status-pill status-${order.status}`}>{(statusCopy[order.status]?.[0] || order.status).replace("your ", "")}</span></div>
         <div className="order-card-meta"><strong><UtensilsCrossed size={16} /> {tableLabel(order.tableId)}</strong><span>{order.customerName || "Guest"}</span><b>{money(order.total)}</b></div>
         <div className="order-card-items">{(order.items || []).map((item, index) => <div className={`order-card-item ${item.delivered ? "item-delivered" : ""}`} key={`${item.itemId}-${index}`}><span className="order-line-name"><b>{item.quantity} ×</b> {item.name}</span><span className="order-line-rate">{money(item.price)} each</span><strong className="order-line-total">{money(item.price * item.quantity)}</strong>{!kitchen && order.status === "ready" && <><span className={`item-delivery-state ${item.delivered ? "delivered" : "waiting"}`}>{item.delivered ? <Check size={15} /> : <Clock3 size={15} />}{item.delivered ? "Delivered" : "Waiting for delivery"}</span>{!item.delivered && <button type="button" className="item-delivery-button" aria-label={`Mark ${item.name} delivered for ${tableLabel(order.tableId)}`} disabled={busyItemId === `${order.id}:${item.id}`} onClick={() => markItemDelivered(order, item)}>{busyItemId === `${order.id}:${item.id}` ? "Saving..." : "Mark delivered"} <Check size={16} /></button>}</>}</div>)}</div>
